@@ -1,5 +1,6 @@
 package com.example.batteryalarm.ui
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -16,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmStartReason
@@ -27,8 +29,33 @@ import javax.inject.Inject
 class AlarmActivity : ComponentActivity() {
     private val viewModel: AlarmViewModel by viewModels()
 
+    private val powerConnectedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_POWER_CONNECTED) return
+
+            Log.d(TAG, "onReceive: finishing, reason=power_connected")
+            finish()
+        }
+    }
+
     @Inject
     lateinit var analytics: AppAnalytics
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            powerConnectedReceiver,
+            IntentFilter(Intent.ACTION_POWER_CONNECTED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        finishIfNeeded("onStart")
+    }
+
+    override fun onStop() {
+        unregisterReceiver(powerConnectedReceiver)
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
