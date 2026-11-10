@@ -7,6 +7,7 @@ import com.example.batteryalarm.alarm.AndroidAlarmVibrator
 import com.example.batteryalarm.alarm.AndroidBatteryLowMonitoring
 import com.example.batteryalarm.analytics.AnalyticsAlarmController
 import com.example.batteryalarm.analytics.AppAnalytics
+import com.example.batteryalarm.analytics.AppErrorReporter
 import com.example.batteryalarm.domain.AlarmController
 import com.example.batteryalarm.domain.AlarmNotifier
 import com.example.batteryalarm.domain.AlarmSettingsRepository
@@ -50,30 +51,38 @@ object AlarmModule {
     fun provideAlarmSoundPlayer(
         @ApplicationContext context: Context,
         session: AlarmSoundSession,
+        analytics: AppAnalytics,
+        errorReporter: AppErrorReporter,
     ): AlarmSoundPlayer = AndroidAlarmSoundPlayer(
         context = context,
         session = session,
+        analytics = analytics,
+        errorReporter = errorReporter,
     )
 
     @Provides
     @Singleton
     fun provideAlarmVibrator(
         @ApplicationContext context: Context,
-    ): AlarmVibrator = AndroidAlarmVibrator(context)
+        analytics: AppAnalytics,
+    ): AlarmVibrator = AndroidAlarmVibrator(context, analytics)
 
     @Provides
     @Singleton
     fun provideAlarmNotifier(
         @ApplicationContext context: Context,
-    ): AlarmNotifier = AndroidAlarmNotifier(context)
+        analytics: AppAnalytics,
+    ): AlarmNotifier = AndroidAlarmNotifier(context, analytics)
 
     @Provides
     @Singleton
     fun provideAlarmController(
         @RawAlarmController delegate: AlarmController,
         analytics: AppAnalytics,
+        errorReporter: AppErrorReporter,
     ): AlarmController = AnalyticsAlarmController(
         delegate = delegate,
         analytics = analytics,
+        errorReporter = errorReporter,
     )
 }
