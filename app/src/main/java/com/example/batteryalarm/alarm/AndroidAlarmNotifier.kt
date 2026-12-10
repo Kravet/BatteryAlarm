@@ -74,9 +74,9 @@ class AndroidAlarmNotifier(
 
         try {
             notificationManager.notify(ALARM_NOTIFICATION_ID, notification)
-            analytics.recordSafely { logAlarmOutputResult(OUTPUT_NOTIFICATION, STATUS_NOTIFY_RETURNED) }
+            analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_NOTIFICATION, STATUS_NOTIFY_RETURNED) }
         } catch (exception: Exception) {
-            analytics.recordSafely { logAlarmOutputResult(OUTPUT_NOTIFICATION, STATUS_ERROR) }
+            analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_NOTIFICATION, STATUS_ERROR) }
             throw exception
         }
         Log.d(TAG, "Posted alarm notification, reason=$reason")
@@ -125,4 +125,9 @@ class AndroidAlarmNotifier(
         private const val REQUEST_FULL_SCREEN = 2001
         private const val REQUEST_DISMISS = 2002
     }
+}
+
+private fun AlarmStartReason.analyticsValue(): String = when (this) {
+    AlarmStartReason.SystemLowBattery -> "system_low_battery"
+    AlarmStartReason.TestAlarmFlow -> "test"
 }

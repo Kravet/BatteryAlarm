@@ -23,6 +23,9 @@ class AnalyticsAlarmController(
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
+            analytics.recordSafely {
+                logAlarmStartFailed(reason.toAnalyticsValue(), REASON_START_EXCEPTION)
+            }
             errorReporter.recordSafely("alarm_start", exception)
             throw exception
         }
@@ -32,13 +35,13 @@ class AnalyticsAlarmController(
                 analytics.recordSafely { logAlarmStarted(reason.toAnalyticsValue(), hourOfDay) }
             }
             is AlarmStartResult.AlreadyActive -> {
-                analytics.recordSafely { logAlarmStartBlocked(RESULT_ALREADY_ACTIVE) }
+                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_ALREADY_ACTIVE) }
             }
             AlarmStartResult.Disabled -> {
-                analytics.recordSafely { logAlarmStartBlocked(RESULT_DISABLED) }
+                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_DISABLED) }
             }
             AlarmStartResult.Superseded -> {
-                analytics.recordSafely { logAlarmStartBlocked(RESULT_SUPERSEDED) }
+                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_SUPERSEDED) }
             }
         }
         return result
@@ -72,5 +75,6 @@ class AnalyticsAlarmController(
         const val RESULT_ALREADY_ACTIVE = "already_active"
         const val RESULT_DISABLED = "disabled"
         const val RESULT_SUPERSEDED = "superseded"
+        const val REASON_START_EXCEPTION = "start_exception"
     }
 }

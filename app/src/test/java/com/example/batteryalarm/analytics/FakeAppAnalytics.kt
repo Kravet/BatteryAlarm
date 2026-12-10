@@ -6,14 +6,19 @@ class FakeAppAnalytics : AppAnalytics {
     var testAlarmStartedCount = 0
     var testAlarmFailedCount = 0
     val alarmStarted = mutableListOf<Pair<String, Int>>()
-    val alarmStartBlocked = mutableListOf<String>()
+    val alarmStartBlocked = mutableListOf<Pair<String, String>>()
+    val alarmStartFailed = mutableListOf<Pair<String, String>>()
     val alarmStopped = mutableListOf<Pair<String, Long?>>()
     var batteryLowReceivedCount = 0
     var powerConnectedReceivedCount = 0
     val alarmScreenForeground = mutableListOf<String>()
     val alarmDismissRequested = mutableListOf<String>()
-    val alarmOutputResults = mutableListOf<Pair<String, String>>()
+    val alarmOutputResults = mutableListOf<Triple<String, String, String>>()
     val monitoringStates = mutableListOf<String>()
+    val monitoringLaunches = mutableListOf<Triple<String, String, String?>>()
+    val monitoringDesiredActual = mutableListOf<Pair<Boolean, String>>()
+    val monitoringLifecycles = mutableListOf<Pair<String, String>>()
+    val monitoringInterruptions = mutableListOf<String>()
     val updateAvailableShown = mutableListOf<String>()
     val updateClicked = mutableListOf<String>()
 
@@ -37,8 +42,12 @@ class FakeAppAnalytics : AppAnalytics {
         alarmStarted += reason to hourOfDay
     }
 
-    override fun logAlarmStartBlocked(result: String) {
-        alarmStartBlocked += result
+    override fun logAlarmStartBlocked(source: String, result: String) {
+        alarmStartBlocked += source to result
+    }
+
+    override fun logAlarmStartFailed(source: String, reason: String) {
+        alarmStartFailed += source to reason
     }
 
     override fun logAlarmStopped(reason: String, durationSec: Long?) {
@@ -61,12 +70,28 @@ class FakeAppAnalytics : AppAnalytics {
         alarmDismissRequested += source
     }
 
-    override fun logAlarmOutputResult(output: String, status: String) {
-        alarmOutputResults += output to status
+    override fun logAlarmOutputResult(source: String, output: String, status: String) {
+        alarmOutputResults += Triple(source, output, status)
     }
 
     override fun logMonitoringStateChanged(state: String) {
         monitoringStates += state
+    }
+
+    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?) {
+        monitoringLaunches += Triple(trigger, outcome, reason)
+    }
+
+    override fun logMonitoringDesiredActual(desired: Boolean, actual: String) {
+        monitoringDesiredActual += desired to actual
+    }
+
+    override fun logMonitoringServiceLifecycle(event: String, processLifecycle: String) {
+        monitoringLifecycles += event to processLifecycle
+    }
+
+    override fun logMonitoringInterruption(reason: String) {
+        monitoringInterruptions += reason
     }
 
     override fun logUpdateAvailableShown(version: String) {

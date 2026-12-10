@@ -11,7 +11,9 @@ interface AppAnalytics {
 
     fun logAlarmStarted(reason: String, hourOfDay: Int)
 
-    fun logAlarmStartBlocked(result: String)
+    fun logAlarmStartBlocked(source: String, result: String)
+
+    fun logAlarmStartFailed(source: String, reason: String)
 
     fun logAlarmStopped(reason: String, durationSec: Long?)
 
@@ -23,9 +25,17 @@ interface AppAnalytics {
 
     fun logAlarmDismissRequested(source: String)
 
-    fun logAlarmOutputResult(output: String, status: String)
+    fun logAlarmOutputResult(source: String, output: String, status: String)
 
     fun logMonitoringStateChanged(state: String)
+
+    fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?)
+
+    fun logMonitoringDesiredActual(desired: Boolean, actual: String)
+
+    fun logMonitoringServiceLifecycle(event: String, processLifecycle: String)
+
+    fun logMonitoringInterruption(reason: String)
 
     fun logUpdateAvailableShown(version: String)
 

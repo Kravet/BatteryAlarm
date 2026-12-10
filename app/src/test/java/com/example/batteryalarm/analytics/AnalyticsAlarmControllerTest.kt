@@ -44,7 +44,21 @@ class AnalyticsAlarmControllerTest {
 
         controller.startAlarm(AlarmStartReason.SystemLowBattery)
 
-        assertEquals(listOf("disabled"), analytics.alarmStartBlocked)
+        assertEquals(listOf("system_low_battery" to "disabled"), analytics.alarmStartBlocked)
+    }
+
+    @Test
+    fun `test alarm blocked outcome retains test source`() = runTest {
+        val analytics = FakeAppAnalytics()
+        val controller = AnalyticsAlarmController(
+            delegate = FakeDelegateController(startResult = AlarmStartResult.Disabled),
+            analytics = analytics,
+            errorReporter = FakeAppErrorReporter(),
+        )
+
+        controller.startAlarm(AlarmStartReason.TestAlarmFlow)
+
+        assertEquals(listOf("test" to "disabled"), analytics.alarmStartBlocked)
     }
 
     @Test
@@ -98,6 +112,7 @@ class AnalyticsAlarmControllerTest {
     fun `alarm start exception is reported and rethrown unchanged`() = runTest {
         val failure = IllegalStateException("start failed")
         val errorReporter = FakeAppErrorReporter()
+        val analytics = FakeAppAnalytics()
         val controller = AnalyticsAlarmController(
             delegate = object : AlarmController {
                 override val state: AlarmState = AlarmState.Idle
@@ -107,7 +122,7 @@ class AnalyticsAlarmControllerTest {
                 override fun stopAlarm(reason: AlarmStopReason): AlarmStopResult =
                     AlarmStopResult.AlreadyIdle
             },
-            analytics = FakeAppAnalytics(),
+            analytics = analytics,
             errorReporter = errorReporter,
         )
 
@@ -117,6 +132,7 @@ class AnalyticsAlarmControllerTest {
         } catch (actual: IllegalStateException) {
             assertSame(failure, actual)
         }
+        assertEquals(listOf("system_low_battery" to "start_exception"), analytics.alarmStartFailed)
 
         assertEquals(listOf("alarm_start" to failure), errorReporter.reported)
     }
