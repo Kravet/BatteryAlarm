@@ -7,9 +7,15 @@ import android.content.ContextWrapper
 import android.content.Intent
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import com.example.batteryalarm.BatteryAlarmApp
+import com.example.batteryalarm.E2eTestActions
 import com.example.batteryalarm.analytics.AppAnalytics
+import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** Run on an isolated emulator with am instrument --no-hidden-api-checks.
@@ -38,22 +44,76 @@ class ForegroundPromotionRegressionTest {
         }
     }
 
-    private fun checkDenial(intent: Intent?) {
-        val harness = Harness(deny = true)
+    @Test
+    fun resumeAfterPromotionDenialRestoresBatteryLowAlarm() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val actions = E2eTestActions(context, UiDevice.getInstance(instrumentation), instrumentation)
+        actions.prepareCleanTestState(resetBattery = true)
         try {
-            harness.service.onStartCommand(intent, 0, 1)
+            actions.launchApp()
+            actions.enableBatteryAlarm()
+            actions.waitForMonitoringService()
+            actions.backgroundApp()
+            context.stopService(BatteryLowMonitoringService.serviceIntent(context))
+            actions.waitForMonitoringServiceStopped()
+            val harness = Harness(deny = true)
+            harness.service.coordinator = (context.applicationContext as BatteryAlarmApp).alarmSettingsCoordinator
+            assertEquals(Service.START_NOT_STICKY, harness.service.onStartCommand(null, 0, 1))
+            assertEquals(true, actions.readPersistedAlarmEnabled())
+            actions.assertMonitoringServiceNotRunning()
+            actions.launchApp()
+            actions.waitForMonitoringService()
+            actions.backgroundApp()
+            actions.triggerSystemBatteryLow()
+            actions.assertAlarmIsActive()
         } finally {
-            assertEquals(1, harness.promotions)
-            assertEquals(listOf("initialization_failed"), harness.states)
+            actions.runShell("dumpsys battery reset")
+            actions.dismissAlarmUiIfVisible()
+            actions.launchApp()
+            actions.disableBatteryAlarm()
         }
     }
 
-    private class Harness(val deny: Boolean) {
+    private fun checkDenial(intent: Intent?) {
+        val harness = Harness(deny = true)
+        assertEquals(Service.START_NOT_STICKY, harness.service.onStartCommand(intent, 0, 1))
+        assertEquals(1, harness.promotions)
+        assertEquals(listOf("promotion_deferred"), harness.states)
+        assertEquals(listOf(false), harness.results)
+        assertEquals(listOf(1), harness.stoppedIds)
+    }
+
+    @Test
+    fun unrelatedPromotionFailureStillPropagates() {
+        val failure = IllegalStateException("unrelated promotion failure")
+        val harness = Harness(deny = true, failure = failure)
+        try {
+            harness.service.onStartCommand(null, 0, 1)
+            fail("Expected unrelated promotion failure")
+        } catch (exception: IllegalStateException) {
+            assertSame(failure, exception)
+        }
+        assertEquals(listOf("initialization_failed"), harness.states)
+        assertEquals(emptyList<Boolean>(), harness.results)
+        assertEquals(emptyList<Int>(), harness.stoppedIds)
+    }
+
+    private class Harness(
+        val deny: Boolean,
+        val failure: IllegalStateException = ForegroundServiceStartNotAllowedException("controlled promotion denial"),
+    ) {
         val service = BatteryLowMonitoringService()
         var promotions = 0
+        val results = mutableListOf<Boolean>()
+        val stoppedIds = mutableListOf<Int>()
         val states = mutableListOf<String>()
 
         init {
+            service.coordinator = object : AlarmSettingsCoordinator {
+                override fun start() = error("Unexpected start")
+                override fun retryDeferredStart() = error("Unexpected immediate retry")
+                override fun onMonitoringPromotionResult(promoted: Boolean) { results += promoted }
+            }
             ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
                 .apply { isAccessible = true }.invoke(service, context)
             Service::class.java.getDeclaredField("mClassName").apply { isAccessible = true }
@@ -65,11 +125,14 @@ class ForegroundPromotionRegressionTest {
                     "setServiceForeground" -> {
                         if (args!![3] != null) {
                             promotions++
-                            if (deny) throw ForegroundServiceStartNotAllowedException("controlled promotion denial")
+                            if (deny) throw failure
                         }
                         null
                     }
-                    "stopServiceToken" -> true
+                    "stopServiceToken" -> {
+                        stoppedIds += args!![2] as Int
+                        true
+                    }
                     else -> error("Unexpected activity manager call: ${method.name}")
                 }
             })

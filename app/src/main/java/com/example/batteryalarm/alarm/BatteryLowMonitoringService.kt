@@ -1,5 +1,6 @@
 package com.example.batteryalarm.alarm
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.example.batteryalarm.R
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
+import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import com.example.batteryalarm.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -27,6 +29,9 @@ class BatteryLowMonitoringService : Service() {
 
     @Inject
     lateinit var analytics: AppAnalytics
+
+    @Inject
+    lateinit var coordinator: AlarmSettingsCoordinator
 
     private var batteryEventReceiver: BroadcastReceiver? = null
 
@@ -40,7 +45,12 @@ class BatteryLowMonitoringService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand action=${intent?.action} startId=$startId")
         try {
-            startMonitoring()
+            if (!startMonitoring()) {
+                coordinator.onMonitoringPromotionResult(false)
+                unregisterBatteryEventReceiver()
+                stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
         } catch (exception: Exception) {
             analytics.recordSafely { logMonitoringStateChanged("initialization_failed") }
             throw exception
@@ -61,12 +71,26 @@ class BatteryLowMonitoringService : Service() {
         super.onDestroy()
     }
 
-    private fun startMonitoring() {
+    private fun startMonitoring(): Boolean {
         createChannelIfNeeded()
-        startForeground(NOTIFICATION_ID, buildMonitoringNotification())
+        val notification = buildMonitoringNotification()
+        try {
+            startForeground(NOTIFICATION_ID, notification)
+        } catch (exception: IllegalStateException) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                exception !is ForegroundServiceStartNotAllowedException
+            ) {
+                throw exception
+            }
+            Log.w(TAG, "Foreground promotion denied; monitoring deferred until an eligible start", exception)
+            analytics.recordSafely { logMonitoringStateChanged("promotion_deferred") }
+            return false
+        }
         registerBatteryEventReceiver()
         analytics.recordSafely { logMonitoringStateChanged("initialization_succeeded") }
+        coordinator.onMonitoringPromotionResult(true)
         Log.d(TAG, "Battery low monitoring started")
+        return true
     }
 
     private fun buildMonitoringNotification() =

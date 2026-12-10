@@ -52,6 +52,32 @@ class DefaultAlarmSettingsCoordinatorTest {
     }
 
     @Test
+    fun `promotion denial waits for resume and a later success cancels any pending retry`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring()
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+        coordinator.start()
+        coordinator.onMonitoringPromotionResult(false)
+        assertEquals(listOf(true), monitoring.enabledValues)
+        assertEquals(true, repository.isAlarmEnabled())
+        coordinator.retryDeferredStart()
+        coordinator.retryDeferredStart()
+        assertEquals(listOf(true, true), monitoring.enabledValues)
+        coordinator.onMonitoringPromotionResult(false)
+        coordinator.onMonitoringPromotionResult(true)
+        coordinator.retryDeferredStart()
+        assertEquals(listOf(true, true), monitoring.enabledValues)
+        coordinator.onMonitoringPromotionResult(false)
+        repository.setAlarmEnabled(false)
+        coordinator.onMonitoringPromotionResult(false)
+        coordinator.retryDeferredStart()
+        assertEquals(listOf(true, true, false), monitoring.enabledValues)
+    }
+
+    @Test
     fun `initial enabled setting starts battery low monitoring`() = runTest {
         val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
         val monitoring = FakeBatteryLowMonitoring()
