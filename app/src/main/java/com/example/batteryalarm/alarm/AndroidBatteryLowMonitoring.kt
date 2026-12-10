@@ -1,5 +1,7 @@
 package com.example.batteryalarm.alarm
 
+import android.app.ForegroundServiceStartNotAllowedException
+import android.os.Build
 import android.content.Context
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -18,7 +20,7 @@ class AndroidBatteryLowMonitoring @Inject constructor(
     private val analytics: AppAnalytics,
     private val errorReporter: AppErrorReporter,
 ) : BatteryLowMonitoring {
-    override fun setEnabled(enabled: Boolean) {
+    override fun setEnabled(enabled: Boolean): Boolean {
         Log.d(TAG, "Battery low monitoring enabled=$enabled")
         if (enabled) {
             Log.d(TAG, "Requesting foreground monitoring service start")
@@ -30,12 +32,19 @@ class AndroidBatteryLowMonitoring @Inject constructor(
             } catch (exception: Exception) {
                 analytics.recordSafely { logMonitoringStateChanged("initialization_failed") }
                 errorReporter.recordErrorSafely("monitoring_service_request", exception)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    exception is ForegroundServiceStartNotAllowedException
+                ) {
+                    Log.w(TAG, "Monitoring start deferred until activity resumes", exception)
+                    return false
+                }
                 throw exception
             }
         } else {
             Log.d(TAG, "Requesting foreground monitoring service stop")
             appContext.stopService(BatteryLowMonitoringService.serviceIntent(appContext))
         }
+        return true
     }
 
     private companion object {

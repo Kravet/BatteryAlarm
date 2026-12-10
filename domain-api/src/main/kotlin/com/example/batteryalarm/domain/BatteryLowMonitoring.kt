@@ -9,5 +9,6 @@ package com.example.batteryalarm.domain
  * stops and any active subscription is torn down.
  */
 interface BatteryLowMonitoring {
-    fun setEnabled(enabled: Boolean)
+    /** Returns false when Android defers the start until a foreground opportunity. */
+    fun setEnabled(enabled: Boolean): Boolean
 }

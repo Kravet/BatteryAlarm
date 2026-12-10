@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
+import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import com.example.batteryalarm.domain.AlarmStartReason
 import com.example.batteryalarm.ui.theme.BatteryAlarmTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -40,6 +41,14 @@ class AlarmActivity : ComponentActivity() {
 
     @Inject
     lateinit var analytics: AppAnalytics
+
+    @Inject
+    lateinit var alarmSettingsCoordinator: AlarmSettingsCoordinator
+
+    override fun onResume() {
+        super.onResume()
+        alarmSettingsCoordinator.retryDeferredStart()
+    }
 
     override fun onStart() {
         super.onStart()

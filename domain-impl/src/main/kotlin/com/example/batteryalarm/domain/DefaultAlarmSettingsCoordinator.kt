@@ -13,6 +13,7 @@ internal class DefaultAlarmSettingsCoordinator(
     private val scope: CoroutineScope,
 ) : AlarmSettingsCoordinator {
     private var started = false
+    private var startDeferred = false
 
     @Synchronized
     override fun start() {
@@ -35,8 +36,15 @@ internal class DefaultAlarmSettingsCoordinator(
         }
     }
 
+    @Synchronized
+    override fun retryDeferredStart() {
+        if (startDeferred) syncAlarmSetting(true)
+    }
+
+    @Synchronized
     private fun syncAlarmSetting(enabled: Boolean) {
-        batteryLowMonitoring.setEnabled(enabled)
+        val applied = batteryLowMonitoring.setEnabled(enabled)
+        startDeferred = enabled && !applied
         if (!enabled) {
             alarmController.stopAlarm(AlarmStopReason.SettingsDisabled)
         }

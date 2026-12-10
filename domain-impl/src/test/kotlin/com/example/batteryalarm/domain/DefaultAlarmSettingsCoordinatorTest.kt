@@ -14,6 +14,44 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultAlarmSettingsCoordinatorTest {
     @Test
+    fun `denied initial start retries once when user returns with setting still enabled`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring(allowed = false)
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        coordinator.start()
+        assertEquals(true, repository.isAlarmEnabled())
+        monitoring.allowed = true
+        coordinator.retryDeferredStart()
+        coordinator.retryDeferredStart()
+        assertEquals(listOf(true, true), monitoring.enabledValues)
+
+        repository.setAlarmEnabled(false)
+        coordinator.retryDeferredStart()
+        assertEquals(listOf(true, true, false), monitoring.enabledValues)
+    }
+
+    @Test
+    fun `disabling the alarm cancels a deferred start`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring(allowed = false)
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        coordinator.start()
+        repository.setAlarmEnabled(false)
+        monitoring.allowed = true
+        coordinator.retryDeferredStart()
+
+        assertEquals(listOf(true, false), monitoring.enabledValues)
+    }
+
+    @Test
     fun `initial enabled setting starts battery low monitoring`() = runTest {
         val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
         val monitoring = FakeBatteryLowMonitoring()
@@ -113,11 +151,12 @@ private class CoordinatorFakeAlarmSettingsRepository(
     }
 }
 
-private class FakeBatteryLowMonitoring : BatteryLowMonitoring {
+private class FakeBatteryLowMonitoring(var allowed: Boolean = true) : BatteryLowMonitoring {
     val enabledValues = mutableListOf<Boolean>()
 
-    override fun setEnabled(enabled: Boolean) {
+    override fun setEnabled(enabled: Boolean): Boolean {
         enabledValues += enabled
+        return allowed
     }
 }
 
