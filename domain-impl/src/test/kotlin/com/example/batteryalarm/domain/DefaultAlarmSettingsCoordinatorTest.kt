@@ -14,6 +14,54 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultAlarmSettingsCoordinatorTest {
     @Test
+    fun `monitoring status follows service lifecycle independently of saved setting`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring()
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        assertEquals(MonitoringStatus.Checking, coordinator.monitoringStatus.value)
+        coordinator.start()
+        assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
+        coordinator.onMonitoringPromotionResult(false)
+        assertEquals(MonitoringStatus.Deferred, coordinator.monitoringStatus.value)
+        assertEquals(true, repository.isAlarmEnabled())
+        coordinator.retryDeferredStart()
+        assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
+        coordinator.onMonitoringPromotionResult(true)
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+        coordinator.onMonitoringServiceStopped()
+        assertEquals(MonitoringStatus.Deferred, coordinator.monitoringStatus.value)
+
+        repository.setAlarmEnabled(false)
+        assertEquals(MonitoringStatus.Disabled, coordinator.monitoringStatus.value)
+        assertEquals(false, repository.isAlarmEnabled())
+    }
+
+    @Test
+    fun `late stop from previous service does not overwrite a newer start`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring()
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        coordinator.start()
+        coordinator.onMonitoringPromotionResult(true)
+        repository.setAlarmEnabled(false)
+        repository.setAlarmEnabled(true)
+        assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
+
+        coordinator.onMonitoringServiceStopped()
+        assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
+        coordinator.onMonitoringPromotionResult(true)
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+    }
+
+    @Test
     fun `denied initial start retries once when user returns with setting still enabled`() = runTest {
         val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
         val monitoring = FakeBatteryLowMonitoring(allowed = false)

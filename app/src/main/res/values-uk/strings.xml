@@ -23,6 +23,10 @@
     <string name="protection_on">Захист увімкнено</string>
     <string name="protection_off">Захист вимкнено</string>
     <string name="alarm_is_active">Попередимо, коли заряд стане низьким</string>
+    <string name="monitoring_status_checking">Перевіряємо стан моніторингу заряду…</string>
+    <string name="monitoring_status_starting">Запускаємо моніторинг заряду…</string>
+    <string name="monitoring_status_deferred">Моніторинг не активний. Відкрийте застосунок, щоб повторити спробу.</string>
+    <string name="monitoring_status_inactive">Моніторинг не активний.</string>
     <string name="protection_off_subtitle">Ви не отримаєте сигнал про низький заряд.</string>
     <string name="enable_alarm">Увімкнути</string>
     <string name="disable_alarm">Вимкнути</string>

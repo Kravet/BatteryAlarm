@@ -1,6 +1,7 @@
 package com.example.batteryalarm.ui.feature
 
 import com.example.batteryalarm.alarm.BatteryLowAlarmHandler
+import com.example.batteryalarm.FakeAlarmSettingsCoordinator
 import com.example.batteryalarm.analytics.FakeAppAnalytics
 import com.example.batteryalarm.domain.AlarmStartReason
 import com.example.batteryalarm.domain.AlarmState
@@ -31,6 +32,7 @@ class AlarmFeatureTest {
         analytics: FakeAppAnalytics = FakeAppAnalytics(),
     ): AlarmFeature = AlarmFeature(
         settingsRepository = settings,
+        alarmSettingsCoordinator = FakeAlarmSettingsCoordinator(),
         batteryLowAlarmHandler = BatteryLowAlarmHandler(controller, this),
         alarmController = controller,
         analytics = analytics,
