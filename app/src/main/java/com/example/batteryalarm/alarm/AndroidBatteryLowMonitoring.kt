@@ -10,6 +10,7 @@ import com.example.batteryalarm.analytics.AppErrorReporter
 import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.analytics.recordSafely as recordErrorSafely
 import com.example.batteryalarm.domain.BatteryLowMonitoring
+import com.example.batteryalarm.lifecycle.AppActivityLifecycleTracker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,15 +33,23 @@ class AndroidBatteryLowMonitoring @Inject constructor(
         }
         if (enabled) {
             Log.d(TAG, "Requesting foreground monitoring service start")
+            val appVisibility = AppActivityLifecycleTracker.currentVisibility()
             try {
                 ContextCompat.startForegroundService(
                     appContext,
                     BatteryLowMonitoringService.startIntent(appContext, requireNotNull(attemptId)),
                 )
-                analytics.recordSafely { logMonitoringLaunch(TRIGGER_SETTINGS, OUTCOME_REQUESTED, null) }
+                analytics.recordSafely {
+                    logMonitoringLaunch(TRIGGER_SETTINGS, OUTCOME_REQUESTED, null, appVisibility)
+                }
             } catch (exception: Exception) {
                 analytics.recordSafely {
-                    logMonitoringLaunch(TRIGGER_SETTINGS, OUTCOME_FAILED, boundedStartFailure(exception))
+                    logMonitoringLaunch(
+                        TRIGGER_SETTINGS,
+                        OUTCOME_FAILED,
+                        boundedStartFailure(exception),
+                        appVisibility,
+                    )
                 }
                 analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_FAILED) }
                 analytics.recordSafely { logMonitoringStateChanged("initialization_failed") }

@@ -19,6 +19,7 @@ import com.example.batteryalarm.R
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmSettingsCoordinator
+import com.example.batteryalarm.lifecycle.AppActivityLifecycleTracker
 import com.example.batteryalarm.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.UUID
@@ -43,7 +44,9 @@ class BatteryLowMonitoringService : Service() {
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "Service onCreate")
-        analytics.recordSafely { logMonitoringServiceLifecycle(EVENT_CREATED, PROCESS_UNKNOWN) }
+        analytics.recordSafely {
+            logMonitoringServiceLifecycle(EVENT_CREATED, AppActivityLifecycleTracker.currentVisibility())
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -51,16 +54,22 @@ class BatteryLowMonitoringService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand action=${intent?.action} startId=$startId")
         val attemptId = intent?.getStringExtra(EXTRA_ATTEMPT_ID)
+        val appVisibility = AppActivityLifecycleTracker.currentVisibility()
         analytics.recordSafely {
             logMonitoringServiceLifecycle(
                 if (intent == null) EVENT_NULL_INTENT_START else EVENT_START_COMMAND,
-                PROCESS_UNKNOWN,
+                appVisibility,
             )
         }
         try {
-            if (!startMonitoring()) {
+            if (!startMonitoring(appVisibility)) {
                 analytics.recordSafely {
-                    logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_BLOCKED, REASON_PROMOTION_DENIED)
+                    logMonitoringLaunch(
+                        TRIGGER_SERVICE_PROMOTION,
+                        OUTCOME_BLOCKED,
+                        REASON_PROMOTION_DENIED,
+                        appVisibility,
+                    )
                 }
                 analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_BLOCKED) }
                 coordinator.onMonitoringPromotionResult(attemptId, serviceId, promoted = false)
@@ -73,7 +82,12 @@ class BatteryLowMonitoringService : Service() {
             Log.d(TAG, "Battery low monitoring started")
         } catch (exception: Exception) {
             analytics.recordSafely {
-                logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_FAILED, boundedServiceFailure(exception))
+                logMonitoringLaunch(
+                    TRIGGER_SERVICE_PROMOTION,
+                    OUTCOME_FAILED,
+                    boundedServiceFailure(exception),
+                    appVisibility,
+                )
             }
             analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_FAILED) }
             analytics.recordSafely { logMonitoringStateChanged("initialization_failed") }
@@ -90,7 +104,9 @@ class BatteryLowMonitoringService : Service() {
             coordinator.onMonitoringServiceStopped(serviceId)
         }
         unregisterBatteryEventReceiver()
-        analytics.recordSafely { logMonitoringServiceLifecycle(EVENT_DESTROYED, PROCESS_UNKNOWN) }
+        analytics.recordSafely {
+            logMonitoringServiceLifecycle(EVENT_DESTROYED, AppActivityLifecycleTracker.currentVisibility())
+        }
         when (monitoringDesired) {
             false -> analytics.recordSafely {
                 logMonitoringDesiredActual(desired = false, actual = ACTUAL_STOPPED)
@@ -113,7 +129,7 @@ class BatteryLowMonitoringService : Service() {
         super.onDestroy()
     }
 
-    private fun startMonitoring(): Boolean {
+    private fun startMonitoring(appVisibility: String): Boolean {
         createChannelIfNeeded()
         val notification = buildMonitoringNotification()
         try {
@@ -131,7 +147,9 @@ class BatteryLowMonitoringService : Service() {
         registerBatteryEventReceiver()
         monitoringActive = true
         analytics.recordSafely { logMonitoringStateChanged("initialization_succeeded") }
-        analytics.recordSafely { logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_READY, null) }
+        analytics.recordSafely {
+            logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_READY, null, appVisibility)
+        }
         analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_MONITORING) }
         return true
     }
@@ -268,7 +286,6 @@ class BatteryLowMonitoringService : Service() {
         private const val EVENT_START_COMMAND = "start_command"
         private const val EVENT_NULL_INTENT_START = "null_intent_start"
         private const val EVENT_DESTROYED = "destroyed"
-        private const val PROCESS_UNKNOWN = "unknown"
         private const val TRIGGER_SERVICE_PROMOTION = "service_promotion"
         private const val OUTCOME_BLOCKED = "blocked"
         private const val OUTCOME_FAILED = "failed"

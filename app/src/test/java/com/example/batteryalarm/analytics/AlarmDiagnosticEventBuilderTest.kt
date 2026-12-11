@@ -25,32 +25,43 @@ class AlarmDiagnosticEventBuilderTest {
             trigger = "service_promotion",
             outcome = "blocked",
             reason = "foreground_promotion_denied",
+            appVisibility = "background",
         )
         val ready = AlarmDiagnosticEventBuilder.monitoringLaunch(
             trigger = "service_promotion",
             outcome = "ready",
             reason = null,
+            appVisibility = "visible",
         )
 
         assertEquals(
             mapOf(
                 "trigger" to "service_promotion",
                 "outcome" to "blocked",
+                "app_visibility" to "background",
                 "reason" to "foreground_promotion_denied",
             ),
             blocked.parameters,
         )
-        assertEquals(mapOf("trigger" to "service_promotion", "outcome" to "ready"), ready.parameters)
+        assertEquals(
+            mapOf("trigger" to "service_promotion", "outcome" to "ready", "app_visibility" to "visible"),
+            ready.parameters,
+        )
     }
 
     @Test
-    fun `monitoring lifecycle explicitly carries unknown process state`() {
-        val event = AlarmDiagnosticEventBuilder.monitoringLifecycle("null_intent_start", "unknown")
+    fun `monitoring lifecycle distinguishes unknown from background visibility`() {
+        val unknown = AlarmDiagnosticEventBuilder.monitoringLifecycle("created", "unknown")
+        val background = AlarmDiagnosticEventBuilder.monitoringLifecycle("null_intent_start", "background")
 
-        assertEquals("monitoring_service_lifecycle", event.name)
+        assertEquals("monitoring_service_lifecycle", unknown.name)
         assertEquals(
-            mapOf("event" to "null_intent_start", "process_lifecycle" to "unknown"),
-            event.parameters,
+            mapOf("event" to "created", "app_visibility" to "unknown"),
+            unknown.parameters,
+        )
+        assertEquals(
+            mapOf("event" to "null_intent_start", "app_visibility" to "background"),
+            background.parameters,
         )
     }
 }

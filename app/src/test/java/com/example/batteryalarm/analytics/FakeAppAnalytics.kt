@@ -16,6 +16,7 @@ class FakeAppAnalytics : AppAnalytics {
     val alarmOutputResults = mutableListOf<Triple<String, String, String>>()
     val monitoringStates = mutableListOf<String>()
     val monitoringLaunches = mutableListOf<Triple<String, String, String?>>()
+    val monitoringLaunchVisibilities = mutableListOf<String>()
     val monitoringDesiredActual = mutableListOf<Pair<Boolean, String>>()
     val monitoringLifecycles = mutableListOf<Pair<String, String>>()
     val monitoringInterruptions = mutableListOf<String>()
@@ -78,16 +79,17 @@ class FakeAppAnalytics : AppAnalytics {
         monitoringStates += state
     }
 
-    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?) {
+    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String) {
         monitoringLaunches += Triple(trigger, outcome, reason)
+        monitoringLaunchVisibilities += appVisibility
     }
 
     override fun logMonitoringDesiredActual(desired: Boolean, actual: String) {
         monitoringDesiredActual += desired to actual
     }
 
-    override fun logMonitoringServiceLifecycle(event: String, processLifecycle: String) {
-        monitoringLifecycles += event to processLifecycle
+    override fun logMonitoringServiceLifecycle(event: String, appVisibility: String) {
+        monitoringLifecycles += event to appVisibility
     }
 
     override fun logMonitoringInterruption(reason: String) {

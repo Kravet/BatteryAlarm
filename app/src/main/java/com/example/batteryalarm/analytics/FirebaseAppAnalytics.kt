@@ -95,16 +95,16 @@ class FirebaseAppAnalytics @Inject constructor(
         }
     }
 
-    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?) {
-        emit(AlarmDiagnosticEventBuilder.monitoringLaunch(trigger, outcome, reason))
+    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String) {
+        emit(AlarmDiagnosticEventBuilder.monitoringLaunch(trigger, outcome, reason, appVisibility))
     }
 
     override fun logMonitoringDesiredActual(desired: Boolean, actual: String) {
         emit(AlarmDiagnosticEventBuilder.monitoringDesiredActual(desired, actual))
     }
 
-    override fun logMonitoringServiceLifecycle(event: String, processLifecycle: String) {
-        emit(AlarmDiagnosticEventBuilder.monitoringLifecycle(event, processLifecycle))
+    override fun logMonitoringServiceLifecycle(event: String, appVisibility: String) {
+        emit(AlarmDiagnosticEventBuilder.monitoringLifecycle(event, appVisibility))
     }
 
     override fun logMonitoringInterruption(reason: String) {

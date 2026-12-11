@@ -29,11 +29,11 @@ interface AppAnalytics {
 
     fun logMonitoringStateChanged(state: String)
 
-    fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?)
+    fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String)
 
     fun logMonitoringDesiredActual(desired: Boolean, actual: String)
 
-    fun logMonitoringServiceLifecycle(event: String, processLifecycle: String)
+    fun logMonitoringServiceLifecycle(event: String, appVisibility: String)
 
     fun logMonitoringInterruption(reason: String)
 
