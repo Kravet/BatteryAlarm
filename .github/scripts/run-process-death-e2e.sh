@@ -8,6 +8,29 @@ TEST_COMPONENT="com.kravets.batteryalarm.test/androidx.test.runner.AndroidJUnitR
 TEST_CLASS="com.example.batteryalarm.ProcessDeathRecoveryE2eTest"
 MONITOR_TAG="BatteryLowMonitoringSvc"
 HANDLER_TAG="BatteryLowAlarmHandler"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+bind_adb_to_serial() {
+  ADB=(adb -s "$1")
+}
+
+validate_selected_emulator() {
+  local serial="$1"
+  local state="$2"
+  local is_emulator="$3"
+  if [[ -z "$serial" ]]; then
+    echo "ANDROID_SERIAL must name the emulator explicitly (for example emulator-5580)." >&2
+    return 2
+  fi
+  if [[ "$state" != "device" ]]; then
+    echo "Selected Android device '$serial' is not online (state: ${state:-missing})." >&2
+    return 2
+  fi
+  if [[ "$is_emulator" != "1" ]]; then
+    echo "Refusing process-death E2E on non-emulator '$serial'." >&2
+    return 2
+  fi
+}
 
 receiver_registered_for_pid() {
   local pid="$1"
@@ -56,6 +79,7 @@ read_app_processes() {
 
 run_self_test() {
   local same_pid_log new_pid_log valid_notification separate_notification_records
+  local -a ADB=()
   same_pid_log="D/${MONITOR_TAG}( 4358): Battery event receiver registered"
   new_pid_log="D/${MONITOR_TAG}( 5199): Battery event receiver registered"
   valid_notification="NotificationRecord(pkg=${APP_ID} user=UserHandle{0})
@@ -80,7 +104,29 @@ run_self_test() {
     echo "FAIL: package and low-alarm title in separate notification records were accepted" >&2
     return 1
   fi
-  echo "PASS: same-PID false positive rejected; new-PID registration accepted; only one matching active notification record counts as alarm output"
+  if validate_selected_emulator "" "device" "1" >/dev/null 2>&1; then
+    echo "FAIL: missing explicit ANDROID_SERIAL was accepted" >&2
+    return 1
+  fi
+  if validate_selected_emulator "emulator-5580" "offline" "1" >/dev/null 2>&1; then
+    echo "FAIL: offline selected target was accepted" >&2
+    return 1
+  fi
+  if validate_selected_emulator "emulator-5580" "device" "0" >/dev/null 2>&1; then
+    echo "FAIL: non-emulator device was accepted" >&2
+    return 1
+  fi
+  if ! validate_selected_emulator "emulator-5580" "device" "1" >/dev/null 2>&1; then
+    echo "FAIL: explicitly selected online emulator was rejected" >&2
+    return 1
+  fi
+  bind_adb_to_serial "emulator-5580"
+  if [[ "${ADB[*]}" != "adb -s emulator-5580" ]]; then
+    echo "FAIL: adb command was not bound to the explicit emulator serial" >&2
+    return 1
+  fi
+  "$SCRIPT_DIR/test-process-death-apk-selection.sh"
+  echo "PASS: restart/notification assertions; missing/offline/physical device guard; explicit serial binding; APK selection fixtures"
 }
 
 if [[ "${1:-}" == "--self-test" ]]; then
@@ -88,21 +134,25 @@ if [[ "${1:-}" == "--self-test" ]]; then
   run_self_test
   exit
 fi
-
-if [[ -z "${ANDROID_SERIAL:-}" ]]; then
-  echo "ANDROID_SERIAL must name the emulator explicitly (for example emulator-5580)." >&2
+if [[ -n "${1:-}" && "${1:-}" != "--check-emulator" ]]; then
+  echo "Usage: $0 [--self-test|--check-emulator]" >&2
   exit 2
 fi
-ADB=(adb -s "$ANDROID_SERIAL")
+if [[ -z "${ANDROID_SERIAL:-}" ]]; then
+  validate_selected_emulator "" "" "" || exit 2
+fi
+bind_adb_to_serial "$ANDROID_SERIAL"
 state="$("${ADB[@]}" get-state 2>/dev/null || true)"
 if [[ "$state" != "device" ]]; then
-  echo "Selected Android device '$ANDROID_SERIAL' is not online (state: ${state:-missing})." >&2
-  exit 2
+  validate_selected_emulator "$ANDROID_SERIAL" "$state" "" || exit 2
 fi
 is_emulator="$("${ADB[@]}" shell getprop ro.kernel.qemu | tr -d '\r')"
-if [[ "$is_emulator" != "1" ]]; then
-  echo "Refusing process-death E2E on non-emulator '$ANDROID_SERIAL'." >&2
+if ! validate_selected_emulator "$ANDROID_SERIAL" "$state" "$is_emulator"; then
   exit 2
+fi
+if [[ "${1:-}" == "--check-emulator" ]]; then
+  echo "PASS: selected Android emulator '$ANDROID_SERIAL' is online and explicitly bound to adb."
+  exit 0
 fi
 
 LOG_DIR="${RUNNER_TEMP:-/tmp}"
@@ -130,8 +180,8 @@ trap cleanup EXIT
 # Build without invoking a device-aware Gradle install task, then install only
 # through the adb client explicitly bound to the selected emulator serial.
 ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-APP_APK="app/build/outputs/apk/debug/BatteryAlarm-0.0.5-debug.apk"
-TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+APP_APK="$(python3 "$SCRIPT_DIR/select-process-death-apks.py" app --root "$PWD")"
+TEST_APK="$(python3 "$SCRIPT_DIR/select-process-death-apks.py" android-test --root "$PWD")"
 for apk in "$APP_APK" "$TEST_APK"; do
   if [[ ! -f "$apk" ]]; then
     echo "Expected APK was not built: $apk" >&2
