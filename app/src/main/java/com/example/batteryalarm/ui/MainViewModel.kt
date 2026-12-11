@@ -30,6 +30,7 @@ class MainViewModel @Inject constructor(
     ) { alarmState, updateState, privacyState ->
         MainUiState.from(
             alarmEnabled = alarmState.isEnabled,
+            monitoringStatus = alarmState.monitoringStatus,
             isTestAlarmPending = alarmState.isTestAlarmPending,
             testAlarmSecondsRemaining = alarmState.testAlarmSecondsRemaining,
             pendingUpdate = updateState.pendingUpdate,

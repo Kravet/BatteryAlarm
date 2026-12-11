@@ -12,7 +12,11 @@ import com.example.batteryalarm.BatteryAlarmApp
 import com.example.batteryalarm.E2eTestActions
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.domain.AlarmSettingsCoordinator
+import com.example.batteryalarm.domain.MonitoringStatus
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.fail
@@ -39,9 +43,11 @@ class ForegroundPromotionRegressionTest {
             ))
             assertEquals(2, harness.promotions)
             assertEquals(listOf("initialization_succeeded", "initialization_succeeded"), harness.states)
+            assertEquals(0, harness.serviceStopCount)
         } finally {
             harness.service.onDestroy()
         }
+        assertEquals(1, harness.serviceStopCount)
     }
 
     @Test
@@ -81,6 +87,8 @@ class ForegroundPromotionRegressionTest {
         assertEquals(listOf("promotion_deferred"), harness.states)
         assertEquals(listOf(false), harness.results)
         assertEquals(listOf(1), harness.stoppedIds)
+        harness.service.onDestroy()
+        assertEquals(0, harness.serviceStopCount)
     }
 
     @Test
@@ -106,13 +114,18 @@ class ForegroundPromotionRegressionTest {
         var promotions = 0
         val results = mutableListOf<Boolean>()
         val stoppedIds = mutableListOf<Int>()
+        var serviceStopCount = 0
         val states = mutableListOf<String>()
 
         init {
             service.coordinator = object : AlarmSettingsCoordinator {
+                private val status = MutableStateFlow(MonitoringStatus.Checking)
+                override val monitoringStatus: StateFlow<MonitoringStatus> = status.asStateFlow()
                 override fun start() = error("Unexpected start")
                 override fun retryDeferredStart() = error("Unexpected immediate retry")
                 override fun onMonitoringPromotionResult(promoted: Boolean) { results += promoted }
+                override fun onMonitoringStartFailed() = Unit
+                override fun onMonitoringServiceStopped() { serviceStopCount++ }
             }
             ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
                 .apply { isAccessible = true }.invoke(service, context)

@@ -2,10 +2,12 @@ package com.example.batteryalarm.ui
 
 import androidx.annotation.StringRes
 import com.example.batteryalarm.R
+import com.example.batteryalarm.domain.MonitoringStatus
 import com.example.batteryalarm.ui.privacy.PrivacySheetMode
 
 data class MainUiState(
     val isEnabled: Boolean,
+    val monitoringStatus: MonitoringStatus = MonitoringStatus.Checking,
     @param:StringRes val toggleContentDescriptionRes: Int,
     val isTestAlarmPending: Boolean,
     val testAlarmSecondsRemaining: Int? = null,
@@ -20,6 +22,7 @@ data class MainUiState(
     companion object {
         fun from(
             alarmEnabled: Boolean,
+            monitoringStatus: MonitoringStatus = MonitoringStatus.Checking,
             isTestAlarmPending: Boolean,
             testAlarmSecondsRemaining: Int? = null,
             pendingUpdate: AppUpdateUiModel? = null,
@@ -29,6 +32,7 @@ data class MainUiState(
             privacySheetMode: PrivacySheetMode? = null,
         ): MainUiState = MainUiState(
             isEnabled = alarmEnabled,
+            monitoringStatus = monitoringStatus,
             toggleContentDescriptionRes = if (alarmEnabled) {
                 R.string.disable_battery_alarm
             } else {

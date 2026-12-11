@@ -34,6 +34,7 @@ class BatteryLowMonitoringService : Service() {
     lateinit var coordinator: AlarmSettingsCoordinator
 
     private var batteryEventReceiver: BroadcastReceiver? = null
+    private var promotedToForeground = false
 
     override fun onCreate() {
         super.onCreate()
@@ -51,8 +52,10 @@ class BatteryLowMonitoringService : Service() {
                 stopSelfResult(startId)
                 return START_NOT_STICKY
             }
+            promotedToForeground = true
         } catch (exception: Exception) {
             analytics.recordSafely { logMonitoringStateChanged("initialization_failed") }
+            coordinator.onMonitoringStartFailed()
             throw exception
         }
         return START_STICKY
@@ -60,6 +63,10 @@ class BatteryLowMonitoringService : Service() {
 
     override fun onDestroy() {
         Log.d(TAG, "Service onDestroy")
+        if (promotedToForeground) {
+            promotedToForeground = false
+            coordinator.onMonitoringServiceStopped()
+        }
         unregisterBatteryEventReceiver()
         analytics.recordSafely { logMonitoringStateChanged("stopped") }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

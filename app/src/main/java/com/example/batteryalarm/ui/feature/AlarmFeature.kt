@@ -4,8 +4,10 @@ import com.example.batteryalarm.alarm.BatteryLowAlarmHandler
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmController
+import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import com.example.batteryalarm.domain.AlarmSettingsRepository
 import com.example.batteryalarm.domain.AlarmState
+import com.example.batteryalarm.domain.MonitoringStatus
 import com.example.batteryalarm.ui.MainSideEffect
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -27,6 +29,7 @@ import kotlinx.coroutines.launch
  */
 class AlarmFeature @Inject constructor(
     private val settingsRepository: AlarmSettingsRepository,
+    private val alarmSettingsCoordinator: AlarmSettingsCoordinator,
     private val batteryLowAlarmHandler: BatteryLowAlarmHandler,
     private val alarmController: AlarmController,
     private val analytics: AppAnalytics,
@@ -44,6 +47,11 @@ class AlarmFeature @Inject constructor(
                 .collect { enabled ->
                     _state.update { it.copy(isEnabled = enabled) }
                 }
+        }
+        scope.launch {
+            alarmSettingsCoordinator.monitoringStatus.collect { status ->
+                _state.update { it.copy(monitoringStatus = status) }
+            }
         }
     }
 
@@ -105,6 +113,7 @@ class AlarmFeature @Inject constructor(
 
 data class AlarmFeatureState(
     val isEnabled: Boolean = false,
+    val monitoringStatus: MonitoringStatus = MonitoringStatus.Checking,
     val isTestAlarmPending: Boolean = false,
     val testAlarmSecondsRemaining: Int? = null,
 )
