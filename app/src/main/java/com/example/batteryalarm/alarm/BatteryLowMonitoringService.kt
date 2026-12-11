@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -162,6 +163,7 @@ class BatteryLowMonitoringService : Service() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
                     Intent.ACTION_BATTERY_LOW -> {
+                        BatteryLowRecoveryCheckpoint.onSystemBatteryLow()
                         Log.d(TAG, "ACTION_BATTERY_LOW received")
                         analytics.recordSafely { logBatteryLowReceived() }
                         val pendingResult = goAsync()
@@ -169,7 +171,9 @@ class BatteryLowMonitoringService : Service() {
                             pendingResult.finish()
                         }
                     }
+                    Intent.ACTION_BATTERY_OKAY -> BatteryLowRecoveryCheckpoint.onBatteryOkayOrPlugged()
                     Intent.ACTION_POWER_CONNECTED -> {
+                        BatteryLowRecoveryCheckpoint.onBatteryOkayOrPlugged()
                         Log.d(TAG, "ACTION_POWER_CONNECTED received")
                         analytics.recordSafely { logPowerConnectedReceived() }
                         val pendingResult = goAsync()
@@ -183,6 +187,7 @@ class BatteryLowMonitoringService : Service() {
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_LOW)
+            addAction(Intent.ACTION_BATTERY_OKAY)
             addAction(Intent.ACTION_POWER_CONNECTED)
         }
         ContextCompat.registerReceiver(
@@ -193,6 +198,28 @@ class BatteryLowMonitoringService : Service() {
         )
         batteryEventReceiver = receiver
         Log.d(TAG, "Battery event receiver registered")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // Give any already queued real battery broadcast a chance to claim the episode.
+            mainExecutor.execute {
+                if (batteryEventReceiver === receiver) {
+                    checkForMissedBatteryLow()
+                }
+            }
+        }
+    }
+
+    private fun checkForMissedBatteryLow() {
+        val snapshot = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
+        if (!snapshot.hasExtra(BatteryManager.EXTRA_BATTERY_LOW)) return
+        val plugType = snapshot.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)
+        if (plugType < 0) return
+
+        if (plugType != 0 || !snapshot.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false)) {
+            BatteryLowRecoveryCheckpoint.onBatteryOkayOrPlugged()
+        } else if (BatteryLowRecoveryCheckpoint.claimMissedLow()) {
+            Log.d(TAG, "Recovering a missed low-battery event")
+            batteryLowAlarmHandler.handleBatteryLow(this) {}
+        }
     }
 
     private fun unregisterBatteryEventReceiver() {
