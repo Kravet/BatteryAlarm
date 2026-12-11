@@ -1,6 +1,7 @@
 package com.example.batteryalarm
 
 import android.app.NotificationManager
+import android.os.SystemClock
 import android.os.Process
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,6 +39,16 @@ class ProcessDeathRecoveryE2eTest {
         actions.enableBatteryAlarm()
         E2eAlarmLog.awaitMonitoringStarted(actions::runShell)
         actions.assertMonitoringServiceRunning()
+        if (InstrumentationRegistry.getArguments().getString("episode") == "acknowledged") {
+            val notifications = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
+            fun hasAlarm() = notifications.activeNotifications.any { it.id == AndroidAlarmNotifier.ALARM_NOTIFICATION_ID }
+            actions.runShell("dumpsys battery set level 5")
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            while (!hasAlarm() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
+            check(hasAlarm()) { "No first alarm to acknowledge" }
+            actions.dismissAlarmUiIfVisible()
+            check(!hasAlarm()) { "First alarm was not acknowledged" }
+        }
         actions.backgroundApp()
         Log.i(TAG, "SETUP_COMPLETE instrumentationPid=${Process.myPid()}")
     }

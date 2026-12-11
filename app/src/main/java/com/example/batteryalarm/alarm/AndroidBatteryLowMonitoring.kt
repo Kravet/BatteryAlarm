@@ -22,7 +22,7 @@ class AndroidBatteryLowMonitoring @Inject constructor(
     private val errorReporter: AppErrorReporter,
 ) : BatteryLowMonitoring {
     override fun setEnabled(enabled: Boolean, attemptId: String?): Boolean {
-        BatteryLowRecoveryCheckpoint.setMonitoringRequested(enabled)
+        BatteryLowRecoveryCheckpoint.get(appContext).setMonitoringRequested(enabled)
         BatteryLowMonitoringService.monitoringDesired = enabled
         Log.d(TAG, "Battery low monitoring enabled=$enabled")
         analytics.recordSafely {
@@ -70,7 +70,7 @@ class AndroidBatteryLowMonitoring @Inject constructor(
     }
 
     override fun onStickyMonitoringReconciled() {
-        BatteryLowRecoveryCheckpoint.setMonitoringRequested(true)
+        BatteryLowRecoveryCheckpoint.get(appContext).setMonitoringRequested(true)
         BatteryLowMonitoringService.monitoringDesired = true
     }
 

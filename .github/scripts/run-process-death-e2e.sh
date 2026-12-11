@@ -134,10 +134,11 @@ if [[ "${1:-}" == "--self-test" ]]; then
   run_self_test
   exit
 fi
-if [[ -n "${1:-}" && "${1:-}" != "--check-emulator" ]]; then
-  echo "Usage: $0 [--self-test|--check-emulator]" >&2
-  exit 2
-fi
+mode="${1:-after-restart}"
+case "$mode" in
+  --check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged) ;;
+  *) echo "Usage: $0 [--self-test|--check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged]" >&2; exit 2 ;;
+esac
 if [[ -z "${ANDROID_SERIAL:-}" ]]; then
   validate_selected_emulator "" "" "" || exit 2
 fi
@@ -197,7 +198,7 @@ run_self_test
 # The process under test is launched normally after instrumentation finishes.
 set +e
 "${ADB[@]}" shell am instrument -w \
-  -e class "${TEST_CLASS}#persistEnabledMonitoringForHostRun" \
+  -e class "${TEST_CLASS}#persistEnabledMonitoringForHostRun" -e episode "$mode" \
   -e processDeathHarness true \
   "$TEST_COMPONENT" >"$SETUP_OUT" 2>&1
 setup_status=$?
@@ -263,6 +264,17 @@ if [[ $kill_status -ne 0 ]]; then
   exit 1
 fi
 
+if [[ "$mode" == during-gap || "$mode" == plugged-during-gap ]]; then
+  # The device-side checks bracket the synchronous BatteryService update, not merely
+  # our host clock. A sticky service that restarted too soon invalidates this run.
+  transition="dumpsys battery set -f level 5"
+  [[ "$mode" != plugged-during-gap ]] || transition="$transition && dumpsys battery set -f ac 1"
+  "${ADB[@]}" shell "if pidof $APP_ID; then exit 41; fi; $transition && ! pidof $APP_ID" || {
+    echo "Could not prove the battery crossed while the app PID was absent." >&2; exit 1;
+  }
+  echo "Crossed from healthy/unplugged to 5% between two absent-PID checks."
+fi
+
 new_pid=""
 restart_deadline=$((SECONDS + 60))
 while (( SECONDS < restart_deadline )); do
@@ -295,13 +307,6 @@ if ! has_restart_registration "$initial_pid" "$new_pid" "$registration_logs"; th
 fi
 echo "Verified new normal app PID $new_pid registered the battery receiver after PID $initial_pid died."
 
-# Trigger only after verifying the new process and receiver; MainActivity is not reopened.
-"${ADB[@]}" shell dumpsys battery unplug
-"${ADB[@]}" shell dumpsys battery set status 3
-"${ADB[@]}" shell dumpsys battery set level 20
-sleep 0.5
-"${ADB[@]}" shell dumpsys battery set level 5
-
 await_log_for_pid() {
   local tag="$1"
   local expected="$2"
@@ -318,15 +323,42 @@ await_log_for_pid() {
   printf '%s\n' "$logs" >&2
   return 1
 }
-await_log_for_pid "$MONITOR_TAG" "ACTION_BATTERY_LOW received"
-await_log_for_pid "$HANDLER_TAG" "startAlarm reason=SystemLowBattery"
+if [[ "$mode" == acknowledged || "$mode" == plugged-during-gap ]]; then
+  if [[ "$mode" == acknowledged ]]; then
+    await_log_for_pid "$MONITOR_TAG" "Low-battery snapshot without new episode evidence"
+  else
+    await_log_for_pid "$MONITOR_TAG" "Low-battery snapshot while plugged in"
+  fi
+  # No test instrumentation is running. Observe both normal launches of the already
+  # acknowledged episode; notifications alone would miss transient player starts.
+  sleep 3
+  logs="$("${ADB[@]}" logcat -d -v brief -s "${HANDLER_TAG}:D")"
+  if grep -Fq 'startAlarm reason=SystemLowBattery' <<<"$logs" ||
+      "${ADB[@]}" shell cmd notification list | grep -Fq "|${APP_ID}|1001|"; then
+    echo "Unexpected alarm during $mode." >&2; exit 1
+  fi
+  echo "PASS: $mode stayed silent across normal process death."
+  exit 0
+elif [[ "$mode" == during-gap ]]; then
+  await_log_for_pid "$MONITOR_TAG" "Recovering a missed low-battery event"
+else
+  # Trigger only after verifying the new process and receiver; MainActivity is not reopened.
+  "${ADB[@]}" shell dumpsys battery unplug
+  "${ADB[@]}" shell dumpsys battery set status 3
+  "${ADB[@]}" shell dumpsys battery set level 20
+  sleep 0.5
+  "${ADB[@]}" shell dumpsys battery set level 5
+  await_log_for_pid "$MONITOR_TAG" "ACTION_BATTERY_LOW received"
+fi
+await_log_for_pid "$HANDLER_TAG" "startAlarm reason=SystemLowBattery result=Started"
 
 alarm_output_confirmed=false
 alarm_deadline=$((SECONDS + 15))
 notification_dump=""
 while (( SECONDS < alarm_deadline )); do
   notification_dump="$("${ADB[@]}" shell dumpsys notification --noredact | tr -d '\r')"
-  if has_active_low_alarm_notification "$notification_dump"; then
+  active_keys="$("${ADB[@]}" shell cmd notification list)"
+  if grep -Fq "|${APP_ID}|1001|" <<<"$active_keys" && has_active_low_alarm_notification "$notification_dump"; then
     alarm_output_confirmed=true
     break
   fi
