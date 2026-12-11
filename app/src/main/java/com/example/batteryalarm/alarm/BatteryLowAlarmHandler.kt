@@ -11,7 +11,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 @Singleton
@@ -19,33 +22,63 @@ class BatteryLowAlarmHandler @Inject constructor(
     private val alarmController: AlarmController,
     @param:ApplicationScope private val scope: CoroutineScope,
 ) {
+    // Record broadcast order before dispatching to the shared IO scope.
+    private val batteryEventsLock = Any()
+    private val pendingLows = mutableSetOf<Job>()
+    private var latestPowerConnection: Job? = null
+
     fun handleBatteryLow(context: Context, onFinished: () -> Unit) {
         Log.d(TAG, "Handling battery low event")
-        scope.launch {
-            runAlarmEvent(
-                onFailure = { exception ->
-                    Log.e(TAG, "Failed to start low-battery alarm", exception)
-                },
-                onFinished = onFinished,
-            ) {
-                triggerAlarm(AlarmStartReason.SystemLowBattery)
-            }
+        val job = synchronized(batteryEventsLock) {
+            val precedingPowerConnection = latestPowerConnection
+            scope.launch(start = CoroutineStart.LAZY) {
+                runAlarmEvent(
+                    onFailure = { exception ->
+                        Log.e(TAG, "Failed to start low-battery alarm", exception)
+                    },
+                ) {
+                    precedingPowerConnection?.join()
+                    triggerAlarm(AlarmStartReason.SystemLowBattery)
+                }
+            }.also { pendingLows.add(it) }
         }
+        // A superseded LOW can be canceled before its coroutine body ever runs.
+        job.invokeOnCompletion {
+            synchronized(batteryEventsLock) { pendingLows.remove(job) }
+            onFinished()
+        }
+        job.start()
     }
 
     fun handlePowerConnected(onFinished: () -> Unit) {
         Log.d(TAG, "Handling power connected event")
-        scope.launch {
-            runAlarmEvent(
-                onFailure = { exception ->
-                    Log.e(TAG, "Failed to stop alarm after power connection", exception)
-                },
-                onFinished = onFinished,
-            ) {
-                val result = alarmController.stopAlarm(AlarmStopReason.PowerConnected)
-                Log.d(TAG, "stopAlarm reason=PowerConnected result=$result")
+        val (job, olderLows) = synchronized(batteryEventsLock) {
+            val precedingPowerConnection = latestPowerConnection
+            val lows = pendingLows.toList()
+            val stop = scope.launch(start = CoroutineStart.LAZY) {
+                runAlarmEvent(
+                    onFailure = { exception ->
+                        Log.e(TAG, "Failed to stop alarm after power connection", exception)
+                    },
+                ) {
+                    precedingPowerConnection?.join()
+                    // Even a LOW already starting on IO must finish before this stop.
+                    lows.joinAll()
+                    val result = alarmController.stopAlarm(AlarmStopReason.PowerConnected)
+                    Log.d(TAG, "stopAlarm reason=PowerConnected result=$result")
+                }
             }
+            latestPowerConnection = stop
+            stop to lows
         }
+        job.invokeOnCompletion {
+            synchronized(batteryEventsLock) {
+                if (latestPowerConnection === job) latestPowerConnection = null
+            }
+            onFinished()
+        }
+        olderLows.forEach { it.cancel() }
+        job.start()
     }
 
     fun handleTestAlarm(
@@ -91,12 +124,12 @@ class BatteryLowAlarmHandler @Inject constructor(
 }
 
 /**
- * A broadcast's pending result must be finished even if an alarm output fails.
  * Cancellation is propagated; operational failures are reported without crashing the app.
+ * For work cancellable before it begins, attach completion to the Job instead.
  */
 internal suspend fun runAlarmEvent(
     onFailure: (Exception) -> Unit,
-    onFinished: () -> Unit,
+    onFinished: () -> Unit = {},
     operation: suspend () -> Unit,
 ) {
     try {

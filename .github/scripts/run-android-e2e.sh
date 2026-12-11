@@ -26,7 +26,7 @@ if [[ "${FULL_E2E:-false}" == "true" ]]; then
     -Pandroid.testInstrumentationRunnerArguments.notClass=com.example.batteryalarm.ProcessDeathRecoveryE2eTest
   bash .github/scripts/run-process-death-e2e.sh
 else
-  # Fast PR smoke tests cover both real low-battery broadcasts and test alarm.
+  # Fast PR smoke also covers low/charging callback ordering with a controlled dispatcher.
   ./gradlew --no-daemon :app:connectedDebugAndroidTest \
-    -Pandroid.testInstrumentationRunnerArguments.class=com.example.batteryalarm.LowBatteryE2eTest,com.example.batteryalarm.TestAlarmE2eTest
+    -Pandroid.testInstrumentationRunnerArguments.class=com.example.batteryalarm.LowBatteryE2eTest,com.example.batteryalarm.TestAlarmE2eTest,com.example.batteryalarm.alarm.BatteryLowAlarmHandlerOrderingTest
 fi
