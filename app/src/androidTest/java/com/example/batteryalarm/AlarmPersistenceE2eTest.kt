@@ -74,9 +74,16 @@ class AlarmPersistenceE2eTest {
         actions.enableBatteryAlarm()
         E2eAlarmLog.awaitMonitoringStarted(actions::runShell)
         actions.assertMonitoringServiceRunning()
+        val processPidBeforeKill = actions.appProcessId()
 
         actions.backgroundApp()
         actions.killAppProcess()
+        val processPidAfterKill = actions.waitForAppProcessRestart(processPidBeforeKill)
+        org.junit.Assert.assertNotEquals(
+            "Application process must actually restart before this test can claim recovery",
+            processPidBeforeKill,
+            processPidAfterKill,
+        )
         actions.waitForMonitoringServiceRestart()
 
         triggerBatteryLowWithoutOpeningApp()
