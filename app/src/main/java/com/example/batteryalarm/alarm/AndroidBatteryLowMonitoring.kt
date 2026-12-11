@@ -21,7 +21,14 @@ class AndroidBatteryLowMonitoring @Inject constructor(
     private val errorReporter: AppErrorReporter,
 ) : BatteryLowMonitoring {
     override fun setEnabled(enabled: Boolean): Boolean {
+        BatteryLowMonitoringService.monitoringDesired = enabled
         Log.d(TAG, "Battery low monitoring enabled=$enabled")
+        analytics.recordSafely {
+            logMonitoringDesiredActual(
+                desired = enabled,
+                actual = if (enabled) ACTUAL_START_REQUESTED else ACTUAL_STOP_REQUESTED,
+            )
+        }
         if (enabled) {
             Log.d(TAG, "Requesting foreground monitoring service start")
             try {
@@ -29,7 +36,12 @@ class AndroidBatteryLowMonitoring @Inject constructor(
                     appContext,
                     BatteryLowMonitoringService.startIntent(appContext),
                 )
+                analytics.recordSafely { logMonitoringLaunch(TRIGGER_SETTINGS, OUTCOME_REQUESTED, null) }
             } catch (exception: Exception) {
+                analytics.recordSafely {
+                    logMonitoringLaunch(TRIGGER_SETTINGS, OUTCOME_FAILED, boundedStartFailure(exception))
+                }
+                analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_FAILED) }
                 analytics.recordSafely { logMonitoringStateChanged("initialization_failed") }
                 errorReporter.recordErrorSafely("monitoring_service_request", exception)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -49,5 +61,20 @@ class AndroidBatteryLowMonitoring @Inject constructor(
 
     private companion object {
         const val TAG = "BatteryLowMonitoring"
+        const val TRIGGER_SETTINGS = "coordinator_request"
+        const val OUTCOME_REQUESTED = "requested"
+        const val OUTCOME_FAILED = "failed"
+        const val ACTUAL_START_REQUESTED = "start_requested"
+        const val ACTUAL_STOP_REQUESTED = "stop_requested"
+        const val ACTUAL_FAILED = "start_failed"
     }
+}
+
+private fun boundedStartFailure(exception: Exception): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        exception is android.app.ForegroundServiceStartNotAllowedException
+    ) {
+        return "start_not_allowed"
+    }
+    return if (exception is SecurityException) "security_exception" else "start_exception"
 }

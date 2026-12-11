@@ -35,18 +35,30 @@ class BatteryLowMonitoringService : Service() {
 
     private var batteryEventReceiver: BroadcastReceiver? = null
     private var promotedToForeground = false
+    private var monitoringActive = false
 
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "Service onCreate")
+        analytics.recordSafely { logMonitoringServiceLifecycle(EVENT_CREATED, PROCESS_UNKNOWN) }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand action=${intent?.action} startId=$startId")
+        analytics.recordSafely {
+            logMonitoringServiceLifecycle(
+                if (intent == null) EVENT_NULL_INTENT_START else EVENT_START_COMMAND,
+                PROCESS_UNKNOWN,
+            )
+        }
         try {
             if (!startMonitoring()) {
+                analytics.recordSafely {
+                    logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_BLOCKED, REASON_PROMOTION_DENIED)
+                }
+                analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_BLOCKED) }
                 coordinator.onMonitoringPromotionResult(false)
                 unregisterBatteryEventReceiver()
                 stopSelfResult(startId)
@@ -54,6 +66,10 @@ class BatteryLowMonitoringService : Service() {
             }
             promotedToForeground = true
         } catch (exception: Exception) {
+            analytics.recordSafely {
+                logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_FAILED, boundedServiceFailure(exception))
+            }
+            analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_FAILED) }
             analytics.recordSafely { logMonitoringStateChanged("initialization_failed") }
             coordinator.onMonitoringStartFailed()
             throw exception
@@ -68,6 +84,19 @@ class BatteryLowMonitoringService : Service() {
             coordinator.onMonitoringServiceStopped()
         }
         unregisterBatteryEventReceiver()
+        analytics.recordSafely { logMonitoringServiceLifecycle(EVENT_DESTROYED, PROCESS_UNKNOWN) }
+        when (monitoringDesired) {
+            false -> analytics.recordSafely {
+                logMonitoringDesiredActual(desired = false, actual = ACTUAL_STOPPED)
+            }
+            true -> analytics.recordSafely {
+                logMonitoringDesiredActual(desired = true, actual = if (monitoringActive) ACTUAL_INTERRUPTED else ACTUAL_FAILED)
+            }
+            null -> Unit
+        }
+        if (monitoringActive && monitoringDesired != false) {
+            analytics.recordSafely { logMonitoringInterruption(REASON_SERVICE_DESTROYED) }
+        }
         analytics.recordSafely { logMonitoringStateChanged("stopped") }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -94,7 +123,10 @@ class BatteryLowMonitoringService : Service() {
             return false
         }
         registerBatteryEventReceiver()
+        monitoringActive = true
         analytics.recordSafely { logMonitoringStateChanged("initialization_succeeded") }
+        analytics.recordSafely { logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_READY, null) }
+        analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_MONITORING) }
         coordinator.onMonitoringPromotionResult(true)
         Log.d(TAG, "Battery low monitoring started")
         return true
@@ -197,7 +229,26 @@ class BatteryLowMonitoringService : Service() {
         const val ACTION_START = "com.example.batteryalarm.action.START_BATTERY_LOW_MONITORING"
         const val CHANNEL_ID = "battery_low_monitoring"
         const val NOTIFICATION_ID = 1002
+        @Volatile
+        var monitoringDesired: Boolean? = null
+            internal set
         private const val REQUEST_CONTENT = 3001
+        private const val EVENT_CREATED = "created"
+        private const val EVENT_START_COMMAND = "start_command"
+        private const val EVENT_NULL_INTENT_START = "null_intent_start"
+        private const val EVENT_DESTROYED = "destroyed"
+        private const val PROCESS_UNKNOWN = "unknown"
+        private const val TRIGGER_SERVICE_PROMOTION = "service_promotion"
+        private const val OUTCOME_BLOCKED = "blocked"
+        private const val OUTCOME_FAILED = "failed"
+        private const val OUTCOME_READY = "ready"
+        private const val REASON_PROMOTION_DENIED = "foreground_promotion_denied"
+        private const val REASON_SERVICE_DESTROYED = "service_destroyed"
+        private const val ACTUAL_BLOCKED = "start_blocked"
+        private const val ACTUAL_FAILED = "start_failed"
+        private const val ACTUAL_MONITORING = "monitoring"
+        private const val ACTUAL_STOPPED = "stopped"
+        private const val ACTUAL_INTERRUPTED = "interrupted"
 
         fun startIntent(context: Context): Intent =
             Intent(context, BatteryLowMonitoringService::class.java).apply {
@@ -207,4 +258,13 @@ class BatteryLowMonitoringService : Service() {
         fun serviceIntent(context: Context): Intent =
             Intent(context, BatteryLowMonitoringService::class.java)
     }
+}
+
+private fun boundedServiceFailure(exception: Exception): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        exception is ForegroundServiceStartNotAllowedException
+    ) {
+        return "start_not_allowed"
+    }
+    return if (exception is SecurityException) "security_exception" else "service_initialization_exception"
 }

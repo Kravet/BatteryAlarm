@@ -9,6 +9,7 @@ import android.util.Log
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmVibrator
+import com.example.batteryalarm.domain.AlarmStartReason
 
 class AndroidAlarmVibrator(
     context: Context,
@@ -17,16 +18,16 @@ class AndroidAlarmVibrator(
     private val lock = Any()
     private val vibrator = context.getSystemService(Vibrator::class.java)
 
-    override fun startLooping() {
+    override fun startLooping(reason: AlarmStartReason) {
         synchronized(lock) {
             stopLocked()
             val vibrator = vibrator ?: run {
-                analytics.recordSafely { logAlarmOutputResult(OUTPUT_VIBRATION, STATUS_UNAVAILABLE) }
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_UNAVAILABLE) }
                 return
             }
             if (!vibrator.hasVibrator()) {
                 Log.w(TAG, "Device has no vibrator")
-                analytics.recordSafely { logAlarmOutputResult(OUTPUT_VIBRATION, STATUS_UNAVAILABLE) }
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_UNAVAILABLE) }
                 return
             }
 
@@ -45,9 +46,9 @@ class AndroidAlarmVibrator(
                     @Suppress("DEPRECATION")
                     vibrator.vibrate(ALARM_PATTERN, REPEAT_INDEX)
                 }
-                analytics.recordSafely { logAlarmOutputResult(OUTPUT_VIBRATION, STATUS_REQUEST_SUBMITTED) }
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_REQUEST_SUBMITTED) }
             } catch (exception: Exception) {
-                analytics.recordSafely { logAlarmOutputResult(OUTPUT_VIBRATION, STATUS_ERROR) }
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_ERROR) }
                 throw exception
             }
             Log.d(TAG, "Started looping alarm vibration")
@@ -73,4 +74,9 @@ class AndroidAlarmVibrator(
         private const val REPEAT_INDEX = 1
         private val ALARM_PATTERN = longArrayOf(0, 1_000, 1_000)
     }
+}
+
+private fun AlarmStartReason.analyticsValue(): String = when (this) {
+    AlarmStartReason.SystemLowBattery -> "system_low_battery"
+    AlarmStartReason.TestAlarmFlow -> "test"
 }

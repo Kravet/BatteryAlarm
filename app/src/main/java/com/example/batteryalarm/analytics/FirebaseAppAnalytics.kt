@@ -38,9 +38,17 @@ class FirebaseAppAnalytics @Inject constructor(
         }
     }
 
-    override fun logAlarmStartBlocked(result: String) {
+    override fun logAlarmStartBlocked(source: String, result: String) {
         log(EVENT_ALARM_START_BLOCKED) {
+            putString(PARAM_SOURCE, source)
             putString(PARAM_RESULT, result)
+        }
+    }
+
+    override fun logAlarmStartFailed(source: String, reason: String) {
+        log(EVENT_ALARM_START_FAILED) {
+            putString(PARAM_SOURCE, source)
+            putString(PARAM_REASON, reason)
         }
     }
 
@@ -77,17 +85,30 @@ class FirebaseAppAnalytics @Inject constructor(
         }
     }
 
-    override fun logAlarmOutputResult(output: String, status: String) {
-        log(EVENT_ALARM_OUTPUT_RESULT) {
-            putString(PARAM_OUTPUT, output)
-            putString(PARAM_STATUS, status)
-        }
+    override fun logAlarmOutputResult(source: String, output: String, status: String) {
+        emit(AlarmDiagnosticEventBuilder.outputResult(source, output, status))
     }
 
     override fun logMonitoringStateChanged(state: String) {
         log(EVENT_MONITORING_STATE_CHANGED) {
             putString(PARAM_STATE, state)
         }
+    }
+
+    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?) {
+        emit(AlarmDiagnosticEventBuilder.monitoringLaunch(trigger, outcome, reason))
+    }
+
+    override fun logMonitoringDesiredActual(desired: Boolean, actual: String) {
+        emit(AlarmDiagnosticEventBuilder.monitoringDesiredActual(desired, actual))
+    }
+
+    override fun logMonitoringServiceLifecycle(event: String, processLifecycle: String) {
+        emit(AlarmDiagnosticEventBuilder.monitoringLifecycle(event, processLifecycle))
+    }
+
+    override fun logMonitoringInterruption(reason: String) {
+        emit(AlarmDiagnosticEventBuilder.monitoringInterruption(reason))
     }
 
     override fun logUpdateAvailableShown(version: String) {
@@ -107,6 +128,20 @@ class FirebaseAppAnalytics @Inject constructor(
         firebaseAnalytics.logEvent(name, params.takeUnless { it.isEmpty })
     }
 
+    private fun emit(event: AlarmDiagnosticEvent) {
+        val params = Bundle().apply {
+            event.parameters.forEach { (key, value) ->
+                when (value) {
+                    is Boolean -> putBoolean(key, value)
+                    is Int -> putInt(key, value)
+                    is Long -> putLong(key, value)
+                    else -> putString(key, value.toString())
+                }
+            }
+        }
+        firebaseAnalytics.logEvent(event.name, params.takeUnless { it.isEmpty })
+    }
+
     private companion object {
         const val EVENT_ALARM_TOGGLED = "alarm_toggled"
         const val EVENT_NOTIFICATION_PERMISSION_DENIED = "notification_permission_denied"
@@ -114,12 +149,12 @@ class FirebaseAppAnalytics @Inject constructor(
         const val EVENT_TEST_ALARM_FAILED = "test_alarm_failed"
         const val EVENT_ALARM_STARTED = "alarm_started"
         const val EVENT_ALARM_START_BLOCKED = "alarm_start_blocked"
+        const val EVENT_ALARM_START_FAILED = "alarm_start_failed"
         const val EVENT_ALARM_STOPPED = "alarm_stopped"
         const val EVENT_BATTERY_LOW_RECEIVED = "battery_low_received"
         const val EVENT_POWER_CONNECTED_RECEIVED = "power_connected_received"
         const val EVENT_ALARM_SCREEN_FOREGROUND = "alarm_screen_foreground"
         const val EVENT_ALARM_DISMISS_REQUESTED = "alarm_dismiss_requested"
-        const val EVENT_ALARM_OUTPUT_RESULT = "alarm_output_result"
         const val EVENT_MONITORING_STATE_CHANGED = "monitoring_state_changed"
         const val EVENT_UPDATE_AVAILABLE_SHOWN = "update_available_shown"
         const val EVENT_UPDATE_CLICKED = "update_clicked"
@@ -131,8 +166,6 @@ class FirebaseAppAnalytics @Inject constructor(
         const val PARAM_DURATION_SEC = "duration_sec"
         const val PARAM_VERSION = "version"
         const val PARAM_SOURCE = "source"
-        const val PARAM_OUTPUT = "output"
-        const val PARAM_STATUS = "status"
         const val PARAM_STATE = "state"
     }
 }
