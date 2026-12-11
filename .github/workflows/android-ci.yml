@@ -87,7 +87,9 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@v2
         env:
           FULL_E2E: ${{ inputs.full_e2e }}
+          ANDROID_SERIAL: emulator-5554
         with:
+          emulator-port: 5554
           api-level: 35
           target: google_apis
           arch: x86_64
@@ -107,3 +109,4 @@ jobs:
             app/build/reports/androidTests/connected/
             app/build/outputs/androidTest-results/connected/
             ${{ runner.temp }}/emulator-logcat*.txt
+            ${{ runner.temp }}/process-death-*.txt

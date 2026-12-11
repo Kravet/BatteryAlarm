@@ -2,16 +2,29 @@
 set -euo pipefail
 
 chmod +x ./gradlew
-adb shell svc power stayon true
+if [[ -z "${ANDROID_SERIAL:-}" ]]; then
+  echo "ANDROID_SERIAL must name the emulator explicitly (for example emulator-5554)." >&2
+  exit 2
+fi
+ADB=(adb -s "$ANDROID_SERIAL")
+state="$("${ADB[@]}" get-state 2>/dev/null || true)"
+is_emulator="$("${ADB[@]}" shell getprop ro.kernel.qemu | tr -d '\r')"
+if [[ "$state" != "device" || "$is_emulator" != "1" ]]; then
+  echo "Refusing Android E2E without an online emulator selected by ANDROID_SERIAL=$ANDROID_SERIAL." >&2
+  exit 2
+fi
+"${ADB[@]}" shell svc power stayon true
 
-# Capture logs while the emulator is still available, including failed tests.
+# Capture logs from the explicitly selected emulator while it is still available.
 capture_logcat() {
-  timeout 20s adb logcat -d > "${RUNNER_TEMP:-/tmp}/emulator-logcat.txt" || true
+  timeout 20s "${ADB[@]}" logcat -d > "${RUNNER_TEMP:-/tmp}/emulator-logcat.txt" || true
 }
 trap capture_logcat EXIT
 
 if [[ "${FULL_E2E:-false}" == "true" ]]; then
-  ./gradlew --no-daemon :app:connectedDebugAndroidTest
+  ./gradlew --no-daemon :app:connectedDebugAndroidTest \
+    -Pandroid.testInstrumentationRunnerArguments.notClass=com.example.batteryalarm.ProcessDeathRecoveryE2eTest
+  bash .github/scripts/run-process-death-e2e.sh
 else
   # Fast PR smoke tests cover both real low-battery broadcasts and test alarm.
   ./gradlew --no-daemon :app:connectedDebugAndroidTest \

@@ -315,33 +315,6 @@ class E2eTestActions(
         wakeAndUnlock()
     }
 
-    fun killAppProcess() {
-        // This is intentionally a weak ActivityManager kill; callers must prove the PID changed.
-        runShell("am kill $PACKAGE_NAME")
-    }
-
-    fun appProcessId(): Int {
-        val processIds = runShell("pidof $PACKAGE_NAME")
-            .trim()
-            .split(Regex("\\s+"))
-            .mapNotNull(String::toIntOrNull)
-        return processIds.firstOrNull()
-            ?: error("Application process for $PACKAGE_NAME was not running")
-    }
-
-    fun waitForAppProcessRestart(previousPid: Int, timeoutMs: Long = E2eTestConstants.MONITORING_RESTART_TIMEOUT_MS): Int {
-        val deadline = SystemClock.uptimeMillis() + timeoutMs
-        while (SystemClock.uptimeMillis() < deadline) {
-            val currentPids = runShell("pidof $PACKAGE_NAME")
-                .trim()
-                .split(Regex("\\s+"))
-                .mapNotNull(String::toIntOrNull)
-            currentPids.firstOrNull { it != previousPid }?.let { return it }
-            SystemClock.sleep(250)
-        }
-        error("Application process $PACKAGE_NAME did not restart from PID $previousPid within ${timeoutMs}ms")
-    }
-
     fun waitForMonitoringService() {
         DeviceTestHelpers.waitUntilBatteryMonitoringServiceIsRunning(
             packageName = PACKAGE_NAME,

@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_ID="com.kravets.batteryalarm"
+APP_COMPONENT="com.kravets.batteryalarm/com.example.batteryalarm.ui.MainActivity"
+TEST_COMPONENT="com.kravets.batteryalarm.test/androidx.test.runner.AndroidJUnitRunner"
+TEST_CLASS="com.example.batteryalarm.ProcessDeathRecoveryE2eTest"
+MONITOR_TAG="BatteryLowMonitoringSvc"
+HANDLER_TAG="BatteryLowAlarmHandler"
+
+receiver_registered_for_pid() {
+  local pid="$1"
+  local logs="$2"
+  grep -Eq "${MONITOR_TAG}\\([[:space:]]*${pid}\\): Battery event receiver registered" <<<"$logs"
+}
+
+has_restart_registration() {
+  local previous_pid="$1"
+  local current_pid="$2"
+  local logs="$3"
+  [[ "$current_pid" =~ ^[0-9]+$ && "$current_pid" != "$previous_pid" ]] || return 1
+  receiver_registered_for_pid "$current_pid" "$logs"
+}
+
+read_app_processes() {
+  local process_ids
+  process_ids="$("${ADB[@]}" shell pidof "$APP_ID" 2>/dev/null || true)"
+  printf '%s' "${process_ids//$'\r'/}"
+}
+
+run_self_test() {
+  local same_pid_log new_pid_log
+  same_pid_log="D/${MONITOR_TAG}( 4358): Battery event receiver registered"
+  new_pid_log="D/${MONITOR_TAG}( 5199): Battery event receiver registered"
+  if has_restart_registration 4358 4358 "$same_pid_log"; then
+    echo "FAIL: unchanged PID was accepted as a process restart" >&2
+    return 1
+  fi
+  if ! has_restart_registration 4358 5199 "$new_pid_log"; then
+    echo "FAIL: a new PID with receiver-registration evidence was rejected" >&2
+    return 1
+  fi
+  echo "PASS: same-PID false positive rejected; new-PID registration accepted"
+}
+
+if [[ "${1:-}" == "--self-test" ]]; then
+  ADB=()
+  run_self_test
+  exit
+fi
+
+if [[ -z "${ANDROID_SERIAL:-}" ]]; then
+  echo "ANDROID_SERIAL must name the emulator explicitly (for example emulator-5580)." >&2
+  exit 2
+fi
+ADB=(adb -s "$ANDROID_SERIAL")
+state="$("${ADB[@]}" get-state 2>/dev/null || true)"
+if [[ "$state" != "device" ]]; then
+  echo "Selected Android device '$ANDROID_SERIAL' is not online (state: ${state:-missing})." >&2
+  exit 2
+fi
+is_emulator="$("${ADB[@]}" shell getprop ro.kernel.qemu | tr -d '\r')"
+if [[ "$is_emulator" != "1" ]]; then
+  echo "Refusing process-death E2E on non-emulator '$ANDROID_SERIAL'." >&2
+  exit 2
+fi
+
+LOG_DIR="${RUNNER_TEMP:-/tmp}"
+mkdir -p "$LOG_DIR"
+SETUP_OUT="$LOG_DIR/process-death-instrumentation-setup.txt"
+KILL_OUT="$LOG_DIR/process-death-run-as-kill.txt"
+
+cleanup_needed=true
+cleanup() {
+  local cleanup_status=0
+  "${ADB[@]}" shell dumpsys battery reset >/dev/null 2>&1 || true
+  if [[ "$cleanup_needed" == "true" ]]; then
+    "${ADB[@]}" shell am instrument -w \
+      -e class "${TEST_CLASS}#cleanupForHostDriver" \
+      -e processDeathHarness true \
+      "$TEST_COMPONENT" >"$LOG_DIR/process-death-cleanup.txt" 2>&1 || cleanup_status=$?
+  fi
+  if [[ $cleanup_status -ne 0 ]]; then
+    echo "Warning: host cleanup instrumentation returned $cleanup_status; see $LOG_DIR/process-death-cleanup.txt" >&2
+  fi
+  "${ADB[@]}" shell dumpsys battery reset >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# Build/install only on the explicitly selected emulator, never on a default adb target.
+./gradlew --no-daemon :app:installDebug :app:installDebugAndroidTest
+run_self_test
+"${ADB[@]}" logcat -c
+
+# This helper enables monitoring, grants test permissions, and exits completely.
+# The process under test is launched normally after instrumentation finishes.
+set +e
+"${ADB[@]}" shell am instrument -w \
+  -e class "${TEST_CLASS}#persistEnabledMonitoringForHostRun" \
+  -e processDeathHarness true \
+  "$TEST_COMPONENT" >"$SETUP_OUT" 2>&1
+setup_status=$?
+set -e
+if [[ $setup_status -ne 0 ]] || ! grep -q "OK (1 test)" "$SETUP_OUT"; then
+  cat "$SETUP_OUT" >&2
+  echo "Could not prepare enabled monitoring in the selected emulator." >&2
+  exit 1
+fi
+
+# Clear instrumentation-era log lines, then launch the app outside instrumentation.
+"${ADB[@]}" logcat -c
+"${ADB[@]}" shell am start -W -n "$APP_COMPONENT"
+
+initial_pid=""
+initial_logs=""
+initial_deadline=$((SECONDS + 30))
+while (( SECONDS < initial_deadline )); do
+  current_pids="$(read_app_processes)"
+  initial_logs="$("${ADB[@]}" logcat -d -v brief -s "${MONITOR_TAG}:D" 2>/dev/null || true)"
+  if [[ -n "$current_pids" ]]; then
+    for candidate in $current_pids; do
+      if receiver_registered_for_pid "$candidate" "$initial_logs"; then
+        initial_pid="$candidate"
+        break
+      fi
+    done
+  fi
+  [[ -n "$initial_pid" ]] && break
+  sleep 0.25
+done
+if [[ -z "$initial_pid" ]]; then
+  echo "Normal MainActivity launch did not start monitoring/receiver within 30s." >&2
+  printf '%s\n' "$initial_logs" >&2
+  exit 1
+fi
+
+# Prove the normal app process and foreground service remain stable in background,
+# with no instrumentation active, before killing the exact PID.
+"${ADB[@]}" shell input keyevent KEYCODE_HOME
+stable_deadline=$((SECONDS + 3))
+while (( SECONDS < stable_deadline )); do
+  current_pids="$(read_app_processes)"
+  service_dump="$("${ADB[@]}" shell dumpsys activity services "$APP_ID" | tr -d '\r')"
+  if [[ " $current_pids " != *" $initial_pid "* ]] || ! grep -q "BatteryLowMonitoringService" <<<"$service_dump"; then
+    echo "Monitoring process/service was not stable before kill. PID list: ${current_pids:-empty}." >&2
+    printf '%s\n' "$service_dump" >&2
+    exit 1
+  fi
+  sleep 0.25
+done
+echo "Normal app/service PID=$initial_pid is backgrounded and stable on $ANDROID_SERIAL."
+
+# Use the debug app's own UID to kill exactly the running PID. If run-as or
+# signaling is denied, stop and report that evidence; do not substitute force-stop.
+set +e
+"${ADB[@]}" shell "run-as $APP_ID /system/bin/sh -c 'kill -9 $initial_pid'" >"$KILL_OUT" 2>&1
+kill_status=$?
+set -e
+if [[ $kill_status -ne 0 ]]; then
+  echo "run-as PID kill failed (exit $kill_status):" >&2
+  cat "$KILL_OUT" >&2
+  exit 1
+fi
+
+new_pid=""
+restart_deadline=$((SECONDS + 60))
+while (( SECONDS < restart_deadline )); do
+  current_pids="$(read_app_processes)"
+  if [[ -n "$current_pids" && " $current_pids " != *" $initial_pid "* ]]; then
+    new_pid="${current_pids%% *}"
+    break
+  fi
+  sleep 0.25
+done
+if [[ -z "$new_pid" ]]; then
+  echo "No new app PID appeared after killing normal PID $initial_pid; current list: ${current_pids:-empty}." >&2
+  cat "$KILL_OUT" >&2
+  exit 1
+fi
+
+registration_logs=""
+registration_deadline=$((SECONDS + 30))
+while (( SECONDS < registration_deadline )); do
+  registration_logs="$("${ADB[@]}" logcat -d -v brief -s "${MONITOR_TAG}:D" 2>/dev/null || true)"
+  if has_restart_registration "$initial_pid" "$new_pid" "$registration_logs"; then
+    break
+  fi
+  sleep 0.25
+done
+if ! has_restart_registration "$initial_pid" "$new_pid" "$registration_logs"; then
+  echo "PID changed $initial_pid -> $new_pid, but no receiver-registration log came from the new PID." >&2
+  printf '%s\n' "$registration_logs" >&2
+  exit 1
+fi
+echo "Verified new normal app PID $new_pid registered the battery receiver after PID $initial_pid died."
+
+# Trigger only after verifying the new process and receiver; MainActivity is not reopened.
+"${ADB[@]}" shell dumpsys battery unplug
+"${ADB[@]}" shell dumpsys battery set status 3
+"${ADB[@]}" shell dumpsys battery set level 20
+sleep 0.5
+"${ADB[@]}" shell dumpsys battery set level 5
+
+await_log_for_pid() {
+  local tag="$1"
+  local expected="$2"
+  local deadline=$((SECONDS + 20))
+  local logs=""
+  while (( SECONDS < deadline )); do
+    logs="$("${ADB[@]}" logcat -d -v brief -s "${tag}:D" 2>/dev/null || true)"
+    if grep -Eq "${tag}\\([[:space:]]*${new_pid}\\): .*${expected}" <<<"$logs"; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "No '$expected' event from PID $new_pid in $tag." >&2
+  printf '%s\n' "$logs" >&2
+  return 1
+}
+await_log_for_pid "$MONITOR_TAG" "ACTION_BATTERY_LOW received"
+await_log_for_pid "$HANDLER_TAG" "startAlarm reason=SystemLowBattery"
+
+alarm_visible=false
+alarm_deadline=$((SECONDS + 15))
+activity_dump=""
+notification_dump=""
+while (( SECONDS < alarm_deadline )); do
+  activity_dump="$("${ADB[@]}" shell dumpsys activity activities | tr -d '\r')"
+  resumed_activity="$(grep -F 'mResumedActivity' <<<"$activity_dump" | tail -n 1 || true)"
+  if [[ "$resumed_activity" == *"$APP_ID/com.example.batteryalarm.ui.AlarmActivity"* ]]; then
+    alarm_visible=true
+    break
+  fi
+  notification_dump="$("${ADB[@]}" shell dumpsys notification --noredact | tr -d '\r')"
+  if grep -Fq "$APP_ID" <<<"$notification_dump" && grep -Fq "Low battery alarm" <<<"$notification_dump"; then
+    alarm_visible=true
+    break
+  fi
+  sleep 0.5
+done
+if [[ "$alarm_visible" != "true" ]]; then
+  echo "Low-battery event was handled, but alarm activity/notification was not visible without reopening MainActivity." >&2
+  echo "Resumed activity: ${resumed_activity:-none}" >&2
+  exit 1
+fi
+
+cleanup_needed=true
+echo "PASS: normal app PID death, sticky service restart, receiver registration, low-battery response, and alarm visibility verified on $ANDROID_SERIAL without reopening MainActivity."
