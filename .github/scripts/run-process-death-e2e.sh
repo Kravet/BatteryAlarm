@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_ID="com.kravets.batteryalarm"
 APP_COMPONENT="com.kravets.batteryalarm/com.example.batteryalarm.ui.MainActivity"
-ALARM_COMPONENT="com.kravets.batteryalarm/com.example.batteryalarm.ui.AlarmActivity"
+ALARM_NOTIFICATION_TITLE="Low battery alarm"
 TEST_COMPONENT="com.kravets.batteryalarm.test/androidx.test.runner.AndroidJUnitRunner"
 TEST_CLASS="com.example.batteryalarm.ProcessDeathRecoveryE2eTest"
 MONITOR_TAG="BatteryLowMonitoringSvc"
@@ -23,10 +23,29 @@ has_restart_registration() {
   receiver_registered_for_pid "$current_pid" "$logs"
 }
 
-is_resumed_alarm_activity() {
-  local resumed_record="$1"
-  [[ "$resumed_record" == *mResumedActivity* || "$resumed_record" == *topResumedActivity* ]] &&
-    [[ "$resumed_record" == *"$ALARM_COMPONENT"* ]]
+has_active_low_alarm_notification() {
+  local notification_dump="$1"
+  awk -v app="$APP_ID" -v title="$ALARM_NOTIFICATION_TITLE" '
+    function finish_record() {
+      if (in_record && package_matches && title_matches) {
+        found = 1
+      }
+    }
+    /NotificationRecord\(/ {
+      finish_record()
+      in_record = 1
+      package_matches = index($0, "pkg=" app " ") > 0
+      title_matches = 0
+      next
+    }
+    in_record && index($0, "android.title=String (" title ")") > 0 {
+      title_matches = 1
+    }
+    END {
+      finish_record()
+      exit !found
+    }
+  ' <<<"$notification_dump"
 }
 
 read_app_processes() {
@@ -36,11 +55,15 @@ read_app_processes() {
 }
 
 run_self_test() {
-  local same_pid_log new_pid_log alarm_activity_record unrelated_activity_record
+  local same_pid_log new_pid_log valid_notification separate_notification_records
   same_pid_log="D/${MONITOR_TAG}( 4358): Battery event receiver registered"
   new_pid_log="D/${MONITOR_TAG}( 5199): Battery event receiver registered"
-  alarm_activity_record="mResumedActivity: ActivityRecord{391abf1 u0 ${ALARM_COMPONENT} t23}"
-  unrelated_activity_record="mResumedActivity: ActivityRecord{391abf1 u0 ${APP_COMPONENT} t23}; Low battery alarm"
+  valid_notification="NotificationRecord(pkg=${APP_ID} user=UserHandle{0})
+            android.title=String (${ALARM_NOTIFICATION_TITLE})"
+  separate_notification_records="NotificationRecord(pkg=${APP_ID} user=UserHandle{0})
+            android.title=String (Battery monitoring active)
+    NotificationRecord(pkg=com.example.other user=UserHandle{0})
+            android.title=String (${ALARM_NOTIFICATION_TITLE})"
   if has_restart_registration 4358 4358 "$same_pid_log"; then
     echo "FAIL: unchanged PID was accepted as a process restart" >&2
     return 1
@@ -49,15 +72,15 @@ run_self_test() {
     echo "FAIL: a new PID with receiver-registration evidence was rejected" >&2
     return 1
   fi
-  if ! is_resumed_alarm_activity "$alarm_activity_record"; then
-    echo "FAIL: resumed AlarmActivity evidence was rejected" >&2
+  if ! has_active_low_alarm_notification "$valid_notification"; then
+    echo "FAIL: matching active low-alarm notification record was rejected" >&2
     return 1
   fi
-  if is_resumed_alarm_activity "$unrelated_activity_record"; then
-    echo "FAIL: unrelated activity plus notification text was accepted as an alarm" >&2
+  if has_active_low_alarm_notification "$separate_notification_records"; then
+    echo "FAIL: package and low-alarm title in separate notification records were accepted" >&2
     return 1
   fi
-  echo "PASS: same-PID false positive rejected; new-PID registration accepted; only resumed AlarmActivity counts as visible"
+  echo "PASS: same-PID false positive rejected; new-PID registration accepted; only one matching active notification record counts as alarm output"
 }
 
 if [[ "${1:-}" == "--self-test" ]]; then
@@ -248,25 +271,23 @@ await_log_for_pid() {
 await_log_for_pid "$MONITOR_TAG" "ACTION_BATTERY_LOW received"
 await_log_for_pid "$HANDLER_TAG" "startAlarm reason=SystemLowBattery"
 
-alarm_visible=false
+alarm_output_confirmed=false
 alarm_deadline=$((SECONDS + 15))
-activity_dump=""
-resumed_activity=""
+notification_dump=""
 while (( SECONDS < alarm_deadline )); do
-  activity_dump="$("${ADB[@]}" shell dumpsys activity activities | tr -d '\r')"
-  resumed_activity="$(grep -E '(mResumedActivity|topResumedActivity)' <<<"$activity_dump" | tail -n 1 || true)"
-  if is_resumed_alarm_activity "$resumed_activity"; then
-    alarm_visible=true
+  notification_dump="$("${ADB[@]}" shell dumpsys notification --noredact | tr -d '\r')"
+  if has_active_low_alarm_notification "$notification_dump"; then
+    alarm_output_confirmed=true
     break
   fi
   sleep 0.5
 done
-if [[ "$alarm_visible" != "true" ]]; then
-  echo "Low-battery event was handled, but AlarmActivity was not resumed without reopening MainActivity." >&2
-  echo "Resumed activity: ${resumed_activity:-none}" >&2
+if [[ "$alarm_output_confirmed" != "true" ]]; then
+  echo "Low-battery event was handled, but no active notification record for '$ALARM_NOTIFICATION_TITLE' from $APP_ID appeared without reopening MainActivity." >&2
+  printf '%s\n' "$notification_dump" | grep -n -C 4 -F "$APP_ID" >&2 || true
   exit 1
 fi
-echo "Verified resumed alarm activity: $resumed_activity"
+echo "Verified active '$ALARM_NOTIFICATION_TITLE' notification record from $APP_ID."
 
 cleanup_needed=true
-echo "PASS: normal app PID death, sticky service restart, receiver registration, low-battery response, and alarm visibility verified on $ANDROID_SERIAL without reopening MainActivity."
+echo "PASS: normal app PID death, sticky service restart, receiver registration, low-battery response, and matching active alarm notification verified on $ANDROID_SERIAL without reopening MainActivity."

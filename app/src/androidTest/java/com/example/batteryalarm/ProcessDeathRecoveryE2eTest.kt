@@ -1,10 +1,12 @@
 package com.example.batteryalarm
 
+import android.app.NotificationManager
 import android.os.Process
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import com.example.batteryalarm.alarm.AndroidAlarmNotifier
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
@@ -29,6 +31,7 @@ class ProcessDeathRecoveryE2eTest {
 
     @Test
     fun persistEnabledMonitoringForHostRun() {
+        clearAlarmNotification()
         val actions = createActions()
         actions.prepareCleanTestState(resetBattery = true)
         actions.establishDisabledBaseline()
@@ -49,7 +52,14 @@ class ProcessDeathRecoveryE2eTest {
             actions.disableBatteryAlarm()
             actions.runShell("dumpsys battery reset")
         }
+        clearAlarmNotification()
         device.pressHome()
+    }
+
+    private fun clearAlarmNotification() {
+        instrumentation.targetContext
+            .getSystemService(NotificationManager::class.java)
+            .cancel(AndroidAlarmNotifier.ALARM_NOTIFICATION_ID)
     }
 
     private fun createActions() = E2eTestActions(
