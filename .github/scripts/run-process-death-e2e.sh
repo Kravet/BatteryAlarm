@@ -3,6 +3,7 @@ set -euo pipefail
 
 APP_ID="com.kravets.batteryalarm"
 APP_COMPONENT="com.kravets.batteryalarm/com.example.batteryalarm.ui.MainActivity"
+ALARM_COMPONENT="com.kravets.batteryalarm/com.example.batteryalarm.ui.AlarmActivity"
 TEST_COMPONENT="com.kravets.batteryalarm.test/androidx.test.runner.AndroidJUnitRunner"
 TEST_CLASS="com.example.batteryalarm.ProcessDeathRecoveryE2eTest"
 MONITOR_TAG="BatteryLowMonitoringSvc"
@@ -22,6 +23,12 @@ has_restart_registration() {
   receiver_registered_for_pid "$current_pid" "$logs"
 }
 
+is_resumed_alarm_activity() {
+  local resumed_record="$1"
+  [[ "$resumed_record" == *mResumedActivity* || "$resumed_record" == *topResumedActivity* ]] &&
+    [[ "$resumed_record" == *"$ALARM_COMPONENT"* ]]
+}
+
 read_app_processes() {
   local process_ids
   process_ids="$("${ADB[@]}" shell pidof "$APP_ID" 2>/dev/null || true)"
@@ -29,9 +36,11 @@ read_app_processes() {
 }
 
 run_self_test() {
-  local same_pid_log new_pid_log
+  local same_pid_log new_pid_log alarm_activity_record unrelated_activity_record
   same_pid_log="D/${MONITOR_TAG}( 4358): Battery event receiver registered"
   new_pid_log="D/${MONITOR_TAG}( 5199): Battery event receiver registered"
+  alarm_activity_record="mResumedActivity: ActivityRecord{391abf1 u0 ${ALARM_COMPONENT} t23}"
+  unrelated_activity_record="mResumedActivity: ActivityRecord{391abf1 u0 ${APP_COMPONENT} t23}; Low battery alarm"
   if has_restart_registration 4358 4358 "$same_pid_log"; then
     echo "FAIL: unchanged PID was accepted as a process restart" >&2
     return 1
@@ -40,7 +49,15 @@ run_self_test() {
     echo "FAIL: a new PID with receiver-registration evidence was rejected" >&2
     return 1
   fi
-  echo "PASS: same-PID false positive rejected; new-PID registration accepted"
+  if ! is_resumed_alarm_activity "$alarm_activity_record"; then
+    echo "FAIL: resumed AlarmActivity evidence was rejected" >&2
+    return 1
+  fi
+  if is_resumed_alarm_activity "$unrelated_activity_record"; then
+    echo "FAIL: unrelated activity plus notification text was accepted as an alarm" >&2
+    return 1
+  fi
+  echo "PASS: same-PID false positive rejected; new-PID registration accepted; only resumed AlarmActivity counts as visible"
 }
 
 if [[ "${1:-}" == "--self-test" ]]; then
@@ -87,8 +104,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Build/install only on the explicitly selected emulator, never on a default adb target.
-./gradlew --no-daemon :app:installDebug :app:installDebugAndroidTest
+# Build without invoking a device-aware Gradle install task, then install only
+# through the adb client explicitly bound to the selected emulator serial.
+./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+APP_APK="app/build/outputs/apk/debug/BatteryAlarm-0.0.5-debug.apk"
+TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+for apk in "$APP_APK" "$TEST_APK"; do
+  if [[ ! -f "$apk" ]]; then
+    echo "Expected APK was not built: $apk" >&2
+    exit 1
+  fi
+done
+"${ADB[@]}" install -r -t "$APP_APK"
+"${ADB[@]}" install -r -t "$TEST_APK"
 run_self_test
 "${ADB[@]}" logcat -c
 
@@ -223,26 +251,22 @@ await_log_for_pid "$HANDLER_TAG" "startAlarm reason=SystemLowBattery"
 alarm_visible=false
 alarm_deadline=$((SECONDS + 15))
 activity_dump=""
-notification_dump=""
+resumed_activity=""
 while (( SECONDS < alarm_deadline )); do
   activity_dump="$("${ADB[@]}" shell dumpsys activity activities | tr -d '\r')"
-  resumed_activity="$(grep -F 'mResumedActivity' <<<"$activity_dump" | tail -n 1 || true)"
-  if [[ "$resumed_activity" == *"$APP_ID/com.example.batteryalarm.ui.AlarmActivity"* ]]; then
-    alarm_visible=true
-    break
-  fi
-  notification_dump="$("${ADB[@]}" shell dumpsys notification --noredact | tr -d '\r')"
-  if grep -Fq "$APP_ID" <<<"$notification_dump" && grep -Fq "Low battery alarm" <<<"$notification_dump"; then
+  resumed_activity="$(grep -E '(mResumedActivity|topResumedActivity)' <<<"$activity_dump" | tail -n 1 || true)"
+  if is_resumed_alarm_activity "$resumed_activity"; then
     alarm_visible=true
     break
   fi
   sleep 0.5
 done
 if [[ "$alarm_visible" != "true" ]]; then
-  echo "Low-battery event was handled, but alarm activity/notification was not visible without reopening MainActivity." >&2
+  echo "Low-battery event was handled, but AlarmActivity was not resumed without reopening MainActivity." >&2
   echo "Resumed activity: ${resumed_activity:-none}" >&2
   exit 1
 fi
+echo "Verified resumed alarm activity: $resumed_activity"
 
 cleanup_needed=true
 echo "PASS: normal app PID death, sticky service restart, receiver registration, low-battery response, and alarm visibility verified on $ANDROID_SERIAL without reopening MainActivity."
