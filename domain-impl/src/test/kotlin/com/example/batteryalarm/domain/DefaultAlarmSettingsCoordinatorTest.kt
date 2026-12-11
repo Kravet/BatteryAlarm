@@ -107,6 +107,45 @@ class DefaultAlarmSettingsCoordinatorTest {
     }
 
     @Test
+    fun `sticky service promoted before settings load is recognized when monitoring is enabled`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring(allowed = false)
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+        val stickyService = MonitoringServiceCallbacks(coordinator)
+
+        stickyService.promoted(true)
+        assertEquals(MonitoringStatus.Checking, coordinator.monitoringStatus.value)
+        coordinator.start()
+
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+        assertEquals(emptyList<Boolean>(), monitoring.enabledValues)
+        stickyService.stopped()
+        assertEquals(MonitoringStatus.Deferred, coordinator.monitoringStatus.value)
+    }
+
+    @Test
+    fun `sticky restart denial does not consume a pending explicit start`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring()
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        coordinator.start()
+        val stickyService = MonitoringServiceCallbacks(coordinator)
+        val explicitService = MonitoringServiceCallbacks(coordinator, monitoring, startIndex = 0)
+        stickyService.promoted(false)
+
+        assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
+        explicitService.promoted(true)
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+    }
+
+    @Test
     fun `denied initial start retries once when user returns with setting still enabled`() = runTest {
         val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
         val monitoring = FakeBatteryLowMonitoring(allowed = false)
@@ -285,11 +324,13 @@ class DefaultAlarmSettingsCoordinatorTest {
 
 private class MonitoringServiceCallbacks(
     private val coordinator: AlarmSettingsCoordinator,
-    monitoring: FakeBatteryLowMonitoring,
-    startIndex: Int,
+    monitoring: FakeBatteryLowMonitoring? = null,
+    startIndex: Int = 0,
 ) {
     init {
-        check(monitoring.enabledValues.count { it } > startIndex) { "Start was not requested" }
+        if (monitoring != null) {
+            check(monitoring.enabledValues.count { it } > startIndex) { "Start was not requested" }
+        }
     }
 
     fun promoted(success: Boolean) = coordinator.onMonitoringPromotionResult(success)
