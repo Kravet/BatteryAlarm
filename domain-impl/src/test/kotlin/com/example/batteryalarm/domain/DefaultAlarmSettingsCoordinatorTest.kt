@@ -62,6 +62,51 @@ class DefaultAlarmSettingsCoordinatorTest {
     }
 
     @Test
+    fun `late promotion denial from previous start does not mask a successful reenable`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring()
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        coordinator.start()
+        val previousService = MonitoringServiceCallbacks(coordinator, monitoring, startIndex = 0)
+        repository.setAlarmEnabled(false)
+        repository.setAlarmEnabled(true)
+        val currentService = MonitoringServiceCallbacks(coordinator, monitoring, startIndex = 1)
+        assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
+
+        previousService.promoted(false)
+        currentService.promoted(true)
+
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+    }
+
+    @Test
+    fun `late stop from a previous service does not hide active monitoring`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring()
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        coordinator.start()
+        val previousService = MonitoringServiceCallbacks(coordinator, monitoring, startIndex = 0)
+        previousService.promoted(true)
+        repository.setAlarmEnabled(false)
+        repository.setAlarmEnabled(true)
+        val currentService = MonitoringServiceCallbacks(coordinator, monitoring, startIndex = 1)
+        currentService.promoted(true)
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+
+        previousService.stopped()
+
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+    }
+
+    @Test
     fun `denied initial start retries once when user returns with setting still enabled`() = runTest {
         val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
         val monitoring = FakeBatteryLowMonitoring(allowed = false)
@@ -236,6 +281,20 @@ class DefaultAlarmSettingsCoordinatorTest {
         assertEquals(listOf(true, false), monitoring.enabledValues)
         assertEquals(listOf(AlarmStopReason.SettingsDisabled), alarmController.stopReasons)
     }
+}
+
+private class MonitoringServiceCallbacks(
+    private val coordinator: AlarmSettingsCoordinator,
+    monitoring: FakeBatteryLowMonitoring,
+    startIndex: Int,
+) {
+    init {
+        check(monitoring.enabledValues.count { it } > startIndex) { "Start was not requested" }
+    }
+
+    fun promoted(success: Boolean) = coordinator.onMonitoringPromotionResult(success)
+
+    fun stopped() = coordinator.onMonitoringServiceStopped()
 }
 
 private class CoordinatorFakeAlarmSettingsRepository(
