@@ -6,8 +6,9 @@ interface AlarmSettingsCoordinator {
     val monitoringStatus: StateFlow<MonitoringStatus>
 
     fun start()
-    fun onMonitoringPromotionResult(promoted: Boolean)
-    fun onMonitoringStartFailed()
-    fun onMonitoringServiceStopped()
+    /** A null [attemptId] represents a framework sticky restart, not an app request. */
+    fun onMonitoringPromotionResult(attemptId: String?, serviceId: String, promoted: Boolean)
+    fun onMonitoringStartFailed(attemptId: String?)
+    fun onMonitoringServiceStopped(serviceId: String)
     fun retryDeferredStart()
 }

@@ -11,8 +11,8 @@ class FakeAlarmSettingsCoordinator : AlarmSettingsCoordinator {
     override val monitoringStatus: StateFlow<MonitoringStatus> = status.asStateFlow()
 
     override fun start() = Unit
-    override fun onMonitoringPromotionResult(promoted: Boolean) = Unit
-    override fun onMonitoringStartFailed() = Unit
-    override fun onMonitoringServiceStopped() = Unit
+    override fun onMonitoringPromotionResult(attemptId: String?, serviceId: String, promoted: Boolean) = Unit
+    override fun onMonitoringStartFailed(attemptId: String?) = Unit
+    override fun onMonitoringServiceStopped(serviceId: String) = Unit
     override fun retryDeferredStart() = Unit
 }

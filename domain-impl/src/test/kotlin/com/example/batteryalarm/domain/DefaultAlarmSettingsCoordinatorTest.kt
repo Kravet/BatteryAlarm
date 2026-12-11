@@ -1,5 +1,6 @@
 package com.example.batteryalarm.domain
 
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -25,14 +26,15 @@ class DefaultAlarmSettingsCoordinatorTest {
         assertEquals(MonitoringStatus.Checking, coordinator.monitoringStatus.value)
         coordinator.start()
         assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
-        coordinator.onMonitoringPromotionResult(false)
+        monitoring.latestService(coordinator).promoted(false)
         assertEquals(MonitoringStatus.Deferred, coordinator.monitoringStatus.value)
         assertEquals(true, repository.isAlarmEnabled())
         coordinator.retryDeferredStart()
         assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
-        coordinator.onMonitoringPromotionResult(true)
+        val activeService = monitoring.latestService(coordinator)
+        activeService.promoted(true)
         assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
-        coordinator.onMonitoringServiceStopped()
+        activeService.stopped()
         assertEquals(MonitoringStatus.Deferred, coordinator.monitoringStatus.value)
 
         repository.setAlarmEnabled(false)
@@ -50,14 +52,15 @@ class DefaultAlarmSettingsCoordinatorTest {
         )
 
         coordinator.start()
-        coordinator.onMonitoringPromotionResult(true)
+        val previousService = monitoring.latestService(coordinator)
+        previousService.promoted(true)
         repository.setAlarmEnabled(false)
         repository.setAlarmEnabled(true)
         assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
 
-        coordinator.onMonitoringServiceStopped()
+        previousService.stopped()
         assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
-        coordinator.onMonitoringPromotionResult(true)
+        monitoring.latestService(coordinator).promoted(true)
         assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
     }
 
@@ -122,6 +125,7 @@ class DefaultAlarmSettingsCoordinatorTest {
 
         assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
         assertEquals(emptyList<Boolean>(), monitoring.enabledValues)
+        assertEquals(true, monitoring.stickyMonitoringReconciled)
         stickyService.stopped()
         assertEquals(MonitoringStatus.Deferred, coordinator.monitoringStatus.value)
     }
@@ -143,6 +147,42 @@ class DefaultAlarmSettingsCoordinatorTest {
         assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
         explicitService.promoted(true)
         assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+    }
+
+    @Test
+    fun `sticky service can become active after an explicit request is rejected at the caller`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring(allowed = false)
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        coordinator.start()
+        assertEquals(MonitoringStatus.Deferred, coordinator.monitoringStatus.value)
+
+        MonitoringServiceCallbacks(coordinator).promoted(true)
+
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+    }
+
+    @Test
+    fun `sticky success cannot mask explicit promotion denial in the same service`() = runTest {
+        val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val monitoring = FakeBatteryLowMonitoring()
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+        coordinator.start()
+        val serviceId = UUID.randomUUID().toString()
+        MonitoringServiceCallbacks(coordinator, serviceId = serviceId).promoted(true)
+        assertEquals(MonitoringStatus.Starting, coordinator.monitoringStatus.value)
+
+        // A service-side denial unregisters the receiver before the instance stops.
+        MonitoringServiceCallbacks(coordinator, monitoring, serviceId = serviceId).promoted(false)
+
+        assertEquals(MonitoringStatus.Deferred, coordinator.monitoringStatus.value)
     }
 
     @Test
@@ -192,13 +232,13 @@ class DefaultAlarmSettingsCoordinatorTest {
             CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
         )
         coordinator.start()
-        coordinator.onMonitoringPromotionResult(false)
+        monitoring.latestService(coordinator).promoted(false)
         assertEquals(listOf(true), monitoring.enabledValues)
         assertEquals(true, repository.isAlarmEnabled())
         coordinator.retryDeferredStart()
         coordinator.retryDeferredStart()
         assertEquals(listOf(true, true), monitoring.enabledValues)
-        coordinator.onMonitoringPromotionResult(true)
+        monitoring.latestService(coordinator).promoted(true)
         coordinator.retryDeferredStart()
         assertEquals(listOf(true, true), monitoring.enabledValues)
         repository.setAlarmEnabled(false)
@@ -217,7 +257,7 @@ class DefaultAlarmSettingsCoordinatorTest {
 
         coordinator.start()
         repository.setAlarmEnabled(false)
-        coordinator.onMonitoringPromotionResult(false)
+        monitoring.latestService(coordinator).promoted(false)
         coordinator.retryDeferredStart()
 
         assertEquals(listOf(true, false), monitoring.enabledValues)
@@ -234,8 +274,8 @@ class DefaultAlarmSettingsCoordinatorTest {
 
         coordinator.start()
         coordinator.retryDeferredStart()
-        coordinator.onMonitoringPromotionResult(false)
-        coordinator.onMonitoringPromotionResult(false)
+        monitoring.latestService(coordinator).promoted(false)
+        monitoring.latestService(coordinator).promoted(false)
 
         assertEquals(listOf(true, true), monitoring.enabledValues)
     }
@@ -326,16 +366,13 @@ private class MonitoringServiceCallbacks(
     private val coordinator: AlarmSettingsCoordinator,
     monitoring: FakeBatteryLowMonitoring? = null,
     startIndex: Int = 0,
+    private val serviceId: String = UUID.randomUUID().toString(),
 ) {
-    init {
-        if (monitoring != null) {
-            check(monitoring.enabledValues.count { it } > startIndex) { "Start was not requested" }
-        }
-    }
+    private val attemptId = monitoring?.startAttempts?.get(startIndex)
 
-    fun promoted(success: Boolean) = coordinator.onMonitoringPromotionResult(success)
+    fun promoted(success: Boolean) = coordinator.onMonitoringPromotionResult(attemptId, serviceId, success)
 
-    fun stopped() = coordinator.onMonitoringServiceStopped()
+    fun stopped() = coordinator.onMonitoringServiceStopped(serviceId)
 }
 
 private class CoordinatorFakeAlarmSettingsRepository(
@@ -358,11 +395,22 @@ private class CoordinatorFakeAlarmSettingsRepository(
 
 private class FakeBatteryLowMonitoring(var allowed: Boolean = true) : BatteryLowMonitoring {
     val enabledValues = mutableListOf<Boolean>()
+    val startAttempts = mutableListOf<String>()
+    var stickyMonitoringReconciled = false
+        private set
 
-    override fun setEnabled(enabled: Boolean): Boolean {
+    override fun setEnabled(enabled: Boolean, attemptId: String?): Boolean {
         enabledValues += enabled
+        if (enabled) startAttempts += requireNotNull(attemptId)
         return allowed
     }
+
+    override fun onStickyMonitoringReconciled() {
+        stickyMonitoringReconciled = true
+    }
+
+    fun latestService(coordinator: AlarmSettingsCoordinator) =
+        MonitoringServiceCallbacks(coordinator, this, startIndex = startAttempts.lastIndex)
 }
 
 private class FakeAlarmController : AlarmController {

@@ -20,7 +20,7 @@ class AndroidBatteryLowMonitoring @Inject constructor(
     private val analytics: AppAnalytics,
     private val errorReporter: AppErrorReporter,
 ) : BatteryLowMonitoring {
-    override fun setEnabled(enabled: Boolean): Boolean {
+    override fun setEnabled(enabled: Boolean, attemptId: String?): Boolean {
         BatteryLowMonitoringService.monitoringDesired = enabled
         Log.d(TAG, "Battery low monitoring enabled=$enabled")
         analytics.recordSafely {
@@ -34,7 +34,7 @@ class AndroidBatteryLowMonitoring @Inject constructor(
             try {
                 ContextCompat.startForegroundService(
                     appContext,
-                    BatteryLowMonitoringService.startIntent(appContext),
+                    BatteryLowMonitoringService.startIntent(appContext, requireNotNull(attemptId)),
                 )
                 analytics.recordSafely { logMonitoringLaunch(TRIGGER_SETTINGS, OUTCOME_REQUESTED, null) }
             } catch (exception: Exception) {
@@ -57,6 +57,10 @@ class AndroidBatteryLowMonitoring @Inject constructor(
             appContext.stopService(BatteryLowMonitoringService.serviceIntent(appContext))
         }
         return true
+    }
+
+    override fun onStickyMonitoringReconciled() {
+        BatteryLowMonitoringService.monitoringDesired = true
     }
 
     private companion object {

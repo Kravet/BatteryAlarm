@@ -31,7 +31,9 @@ class ForegroundPromotionRegressionTest {
     fun deniedNullIntent() = checkDenial(null)
 
     @Test
-    fun deniedExplicitStart() = checkDenial(BatteryLowMonitoringService.startIntent(context))
+    fun deniedExplicitStart() = checkDenial(
+        BatteryLowMonitoringService.startIntent(context, "denied-explicit"), "denied-explicit",
+    )
 
     @Test
     fun allowedNullRestartAndExplicitStart() {
@@ -39,15 +41,18 @@ class ForegroundPromotionRegressionTest {
         try {
             assertEquals(Service.START_STICKY, harness.service.onStartCommand(null, 0, 1))
             assertEquals(Service.START_STICKY, harness.service.onStartCommand(
-                BatteryLowMonitoringService.startIntent(context), 0, 2,
+                BatteryLowMonitoringService.startIntent(context, "allowed-explicit"), 0, 2,
             ))
             assertEquals(2, harness.promotions)
+            assertEquals(listOf(null, "allowed-explicit"), harness.attemptIds)
             assertEquals(listOf("initialization_succeeded", "initialization_succeeded"), harness.states)
             assertEquals(0, harness.serviceStopCount)
         } finally {
             harness.service.onDestroy()
         }
         assertEquals(1, harness.serviceStopCount)
+        assertEquals(listOf(harness.serviceIds.first(), harness.serviceIds.first()), harness.serviceIds)
+        assertEquals(harness.serviceIds.first(), harness.stoppedServiceId)
     }
 
     @Test
@@ -80,12 +85,13 @@ class ForegroundPromotionRegressionTest {
         }
     }
 
-    private fun checkDenial(intent: Intent?) {
+    private fun checkDenial(intent: Intent?, attemptId: String? = null) {
         val harness = Harness(deny = true)
         assertEquals(Service.START_NOT_STICKY, harness.service.onStartCommand(intent, 0, 1))
         assertEquals(1, harness.promotions)
         assertEquals(listOf("promotion_deferred"), harness.states)
         assertEquals(listOf(false), harness.results)
+        assertEquals(listOf(attemptId), harness.attemptIds)
         assertEquals(listOf(1), harness.stoppedIds)
         harness.service.onDestroy()
         assertEquals(0, harness.serviceStopCount)
@@ -113,6 +119,9 @@ class ForegroundPromotionRegressionTest {
         val service = BatteryLowMonitoringService()
         var promotions = 0
         val results = mutableListOf<Boolean>()
+        val attemptIds = mutableListOf<String?>()
+        val serviceIds = mutableListOf<String>()
+        var stoppedServiceId: String? = null
         val stoppedIds = mutableListOf<Int>()
         var serviceStopCount = 0
         val states = mutableListOf<String>()
@@ -123,9 +132,16 @@ class ForegroundPromotionRegressionTest {
                 override val monitoringStatus: StateFlow<MonitoringStatus> = status.asStateFlow()
                 override fun start() = error("Unexpected start")
                 override fun retryDeferredStart() = error("Unexpected immediate retry")
-                override fun onMonitoringPromotionResult(promoted: Boolean) { results += promoted }
-                override fun onMonitoringStartFailed() = Unit
-                override fun onMonitoringServiceStopped() { serviceStopCount++ }
+                override fun onMonitoringPromotionResult(attemptId: String?, serviceId: String, promoted: Boolean) {
+                    results += promoted
+                    attemptIds += attemptId
+                    serviceIds += serviceId
+                }
+                override fun onMonitoringStartFailed(attemptId: String?) = Unit
+                override fun onMonitoringServiceStopped(serviceId: String) {
+                    serviceStopCount++
+                    stoppedServiceId = serviceId
+                }
             }
             ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
                 .apply { isAccessible = true }.invoke(service, context)

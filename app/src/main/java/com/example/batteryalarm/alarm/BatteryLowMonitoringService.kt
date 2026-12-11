@@ -20,6 +20,7 @@ import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import com.example.batteryalarm.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.UUID
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -33,6 +34,7 @@ class BatteryLowMonitoringService : Service() {
     @Inject
     lateinit var coordinator: AlarmSettingsCoordinator
 
+    private val serviceId = UUID.randomUUID().toString()
     private var batteryEventReceiver: BroadcastReceiver? = null
     private var promotedToForeground = false
     private var monitoringActive = false
@@ -47,6 +49,7 @@ class BatteryLowMonitoringService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand action=${intent?.action} startId=$startId")
+        val attemptId = intent?.getStringExtra(EXTRA_ATTEMPT_ID)
         analytics.recordSafely {
             logMonitoringServiceLifecycle(
                 if (intent == null) EVENT_NULL_INTENT_START else EVENT_START_COMMAND,
@@ -59,19 +62,21 @@ class BatteryLowMonitoringService : Service() {
                     logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_BLOCKED, REASON_PROMOTION_DENIED)
                 }
                 analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_BLOCKED) }
-                coordinator.onMonitoringPromotionResult(false)
+                coordinator.onMonitoringPromotionResult(attemptId, serviceId, promoted = false)
                 unregisterBatteryEventReceiver()
                 stopSelfResult(startId)
                 return START_NOT_STICKY
             }
             promotedToForeground = true
+            coordinator.onMonitoringPromotionResult(attemptId, serviceId, promoted = true)
+            Log.d(TAG, "Battery low monitoring started")
         } catch (exception: Exception) {
             analytics.recordSafely {
                 logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_FAILED, boundedServiceFailure(exception))
             }
             analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_FAILED) }
             analytics.recordSafely { logMonitoringStateChanged("initialization_failed") }
-            coordinator.onMonitoringStartFailed()
+            coordinator.onMonitoringStartFailed(attemptId)
             throw exception
         }
         return START_STICKY
@@ -81,7 +86,7 @@ class BatteryLowMonitoringService : Service() {
         Log.d(TAG, "Service onDestroy")
         if (promotedToForeground) {
             promotedToForeground = false
-            coordinator.onMonitoringServiceStopped()
+            coordinator.onMonitoringServiceStopped(serviceId)
         }
         unregisterBatteryEventReceiver()
         analytics.recordSafely { logMonitoringServiceLifecycle(EVENT_DESTROYED, PROCESS_UNKNOWN) }
@@ -127,8 +132,6 @@ class BatteryLowMonitoringService : Service() {
         analytics.recordSafely { logMonitoringStateChanged("initialization_succeeded") }
         analytics.recordSafely { logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_READY, null) }
         analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_MONITORING) }
-        coordinator.onMonitoringPromotionResult(true)
-        Log.d(TAG, "Battery low monitoring started")
         return true
     }
 
@@ -232,6 +235,7 @@ class BatteryLowMonitoringService : Service() {
         @Volatile
         var monitoringDesired: Boolean? = null
             internal set
+        private const val EXTRA_ATTEMPT_ID = "com.example.batteryalarm.extra.MONITORING_ATTEMPT_ID"
         private const val REQUEST_CONTENT = 3001
         private const val EVENT_CREATED = "created"
         private const val EVENT_START_COMMAND = "start_command"
@@ -250,9 +254,10 @@ class BatteryLowMonitoringService : Service() {
         private const val ACTUAL_STOPPED = "stopped"
         private const val ACTUAL_INTERRUPTED = "interrupted"
 
-        fun startIntent(context: Context): Intent =
+        fun startIntent(context: Context, attemptId: String): Intent =
             Intent(context, BatteryLowMonitoringService::class.java).apply {
                 action = ACTION_START
+                putExtra(EXTRA_ATTEMPT_ID, attemptId)
             }
 
         fun serviceIntent(context: Context): Intent =
