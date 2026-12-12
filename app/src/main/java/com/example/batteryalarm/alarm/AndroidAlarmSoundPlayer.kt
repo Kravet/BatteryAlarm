@@ -30,14 +30,14 @@ class AndroidAlarmSoundPlayer(
     private var mediaPlayer: MediaPlayer? = null
     private var audioFocusRequest: AudioFocusRequest? = null
 
-    override fun startLooping(reason: AlarmStartReason) {
+    override fun startLooping(reason: AlarmStartReason, alarmId: String?): Boolean =
         synchronized(lock) {
             stopLocked()
             val alarmUri = defaultAlarmUri()
             if (alarmUri == null) {
                 Log.w(TAG, "No default alarm sound available")
-                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_UNAVAILABLE) }
-                return
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_UNAVAILABLE, alarmId) }
+                return@synchronized false
             }
 
             requestAudioFocus()
@@ -46,11 +46,15 @@ class AndroidAlarmSoundPlayer(
                 player.setAudioAttributes(alarmAudioAttributes())
                 player.setDataSource(context, alarmUri)
                 player.isLooping = true
-                player.setOnErrorListener { _, what, extra ->
-                    Log.e(TAG, "MediaPlayer error what=$what extra=$extra")
-                    analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_ERROR) }
-                    stopLocked()
-                    true
+                player.setOnErrorListener { source, what, extra ->
+                    synchronized(lock) {
+                        if (mediaPlayer === source) {
+                            Log.e(TAG, "MediaPlayer error what=$what extra=$extra")
+                            analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_ERROR, alarmId) }
+                            stopLocked()
+                        }
+                        true
+                    }
                 }
                 player.prepare()
                 mediaPlayer = player
@@ -59,21 +63,22 @@ class AndroidAlarmSoundPlayer(
                         player = player,
                         onStarted = {
                             analytics.recordSafely {
-                                logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_PLAYBACK_REQUESTED)
+                                logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_PLAYBACK_REQUESTED, alarmId)
                             }
                         },
                     ),
                 )
                 Log.d(TAG, "Started looping alarm sound uri=$alarmUri")
+                true
             } catch (exception: Exception) {
                 Log.e(TAG, "Failed to start alarm sound", exception)
-                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_ERROR) }
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_ERROR, alarmId) }
                 errorReporter.recordErrorSafely("alarm_sound_start", exception)
-                player.release()
-                abandonAudioFocus()
+                if (mediaPlayer !== player) player.release()
+                stopLocked()
+                false
             }
         }
-    }
 
     override fun stop() {
         synchronized(lock) {

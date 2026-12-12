@@ -5,5 +5,6 @@ sealed interface AlarmState {
 
     data class Active(
         val startReason: AlarmStartReason,
+        val alarmId: String? = null,
     ) : AlarmState
 }

@@ -16,12 +16,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import com.example.batteryalarm.alarm.alarmId
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import com.example.batteryalarm.domain.AlarmStartReason
+import com.example.batteryalarm.domain.AlarmStopResult
 import com.example.batteryalarm.ui.theme.BatteryAlarmTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -29,6 +35,7 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class AlarmActivity : ComponentActivity() {
     private val viewModel: AlarmViewModel by viewModels()
+    private var displayedAlarmId by mutableStateOf<String?>(null)
 
     private val powerConnectedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -73,6 +80,7 @@ class AlarmActivity : ComponentActivity() {
         if (finishIfNeeded("onCreate")) {
             return
         }
+        displayedAlarmId = intent.alarmId ?: viewModel.activeAlarmId()
 
         Log.d(TAG, "onCreate: showing alarm overlay")
         onBackPressedDispatcher.addCallback(
@@ -94,20 +102,24 @@ class AlarmActivity : ComponentActivity() {
         )
         setContent {
             BatteryAlarmTheme {
-                LowBatteryAlarmScreen(
-                    batteryPercentage = currentBatteryPercentage(),
-                    onDismissAlarmClick = {
-                        dismissAlarmAndFinish()
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                val alarmId = displayedAlarmId
+                key(alarmId) {
+                    LowBatteryAlarmScreen(
+                        batteryPercentage = currentBatteryPercentage(),
+                        onDismissAlarmClick = { dismissAlarmAndFinish(alarmId) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (shouldFinishImmediately(intent) && viewModel.isAlarmActive()) return
+        if (intent.alarmId != null && intent.alarmId != viewModel.activeAlarmId()) return
         setIntent(intent)
+        displayedAlarmId = intent.alarmId ?: viewModel.activeAlarmId()
         finishIfNeeded("onNewIntent")
     }
 
@@ -135,9 +147,12 @@ class AlarmActivity : ComponentActivity() {
         return false
     }
 
-    private fun dismissAlarmAndFinish() {
-        analytics.recordSafely { logAlarmDismissRequested(SOURCE_SCREEN_HOLD) }
-        viewModel.onDismissAlarmClick()
+    private fun dismissAlarmAndFinish(alarmId: String?) {
+        analytics.recordSafely { logAlarmDismissRequested(SOURCE_SCREEN_HOLD, alarmId) }
+        if (viewModel.onDismissAlarmClick(alarmId) == AlarmStopResult.Superseded) {
+            displayedAlarmId = viewModel.activeAlarmId()
+            return
+        }
         if (isAppLaunchEntryPoint(intent)) {
             finishAffinity()
         } else {

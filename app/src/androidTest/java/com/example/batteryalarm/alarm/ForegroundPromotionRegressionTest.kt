@@ -169,7 +169,9 @@ class ForegroundPromotionRegressionTest {
         try {
             assertEquals(true, monitoring.setEnabled(true, attemptId = "visibility-test"))
             assertEquals(1, requestContext.startRequests)
-            return launches.single().lastOrNull()?.toString()
+            val (_, _, _, visibility, monitoringId) = launches.single()
+            assertEquals("visibility-test", monitoringId)
+            return visibility?.toString()
         } finally {
             monitoring.setEnabled(false, attemptId = null)
         }

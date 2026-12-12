@@ -1,8 +1,11 @@
 package com.example.batteryalarm
 
+import android.app.NotificationManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import com.example.batteryalarm.alarm.AndroidAlarmNotifier
+import org.junit.Assert.assertNotEquals
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -47,6 +50,28 @@ class TestAlarmE2eTest {
         actions.assertAlarmIsActive()
         actions.dismissAlarmUiIfVisible()
         actions.assertAlarmUiNotVisible()
+    }
+
+    @Test
+    fun realLowReplacesTestAlarmAndIgnoresItsOldDismissAction() {
+        actions.resetBatteryState()
+        startTestAlarmAndBackgroundApp()
+        val notifications = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
+        fun dismissAction() = requireNotNull(
+            notifications.activeNotifications.single { it.id == AndroidAlarmNotifier.ALARM_NOTIFICATION_ID }
+                .notification.deleteIntent,
+        )
+        val testDismiss = dismissAction()
+
+        actions.runShell("dumpsys battery set level 10")
+        E2eAlarmLog.awaitSystemAlarmStarted(actions::runShell)
+        val realDismiss = dismissAction()
+        assertNotEquals(testDismiss, realDismiss)
+
+        testDismiss.send()
+        instrumentation.waitForIdleSync()
+        actions.assertAlarmIsActive()
+        assertNotEquals(testDismiss, dismissAction())
     }
 
     @Test

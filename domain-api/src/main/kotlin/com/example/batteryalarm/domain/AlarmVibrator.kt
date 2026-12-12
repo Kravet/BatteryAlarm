@@ -1,7 +1,8 @@
 package com.example.batteryalarm.domain
 
 interface AlarmVibrator {
-    fun startLooping(reason: AlarmStartReason)
+    /** Returns true when a vibration request is submitted. */
+    fun startLooping(reason: AlarmStartReason, alarmId: String? = null): Boolean
 
     fun stop()
 }

@@ -38,9 +38,10 @@ class BatteryLowAlarmHandlerOrderingTest {
             override suspend fun toggleAlarmEnabled() = Unit
         },
         soundPlayer = object : AlarmSoundPlayer {
-            override fun startLooping(reason: AlarmStartReason) {
+            override fun startLooping(reason: AlarmStartReason, alarmId: String?): Boolean {
                 if (failStart) throw IllegalStateException("audio output failed")
                 outputs += "start:$reason"
+                return true
             }
 
             override fun stop() {
@@ -48,11 +49,11 @@ class BatteryLowAlarmHandlerOrderingTest {
             }
         },
         vibrator = object : AlarmVibrator {
-            override fun startLooping(reason: AlarmStartReason) = Unit
+            override fun startLooping(reason: AlarmStartReason, alarmId: String?) = !failStart
             override fun stop() = Unit
         },
         notifier = object : AlarmNotifier {
-            override fun showAlarmStarted(reason: AlarmStartReason) = Unit
+            override fun showAlarmStarted(reason: AlarmStartReason, alarmId: String?) = !failStart
             override fun clearAlarm() = Unit
         },
     )

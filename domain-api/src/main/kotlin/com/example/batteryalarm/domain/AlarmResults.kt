@@ -22,4 +22,7 @@ sealed interface AlarmStopResult {
     ) : AlarmStopResult
 
     data object AlreadyIdle : AlarmStopResult
+
+    /** The dismissal was for a different alarm. */
+    data object Superseded : AlarmStopResult
 }

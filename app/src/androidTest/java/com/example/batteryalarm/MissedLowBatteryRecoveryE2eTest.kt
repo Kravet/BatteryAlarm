@@ -58,6 +58,17 @@ class MissedLowBatteryRecoveryE2eTest {
     }
 
     @Test
+    fun enablingWhileAlreadyLowPostsAnAlarm() {
+        actions.disableBatteryAlarm()
+        awaitMonitoring(MonitoringStatus.Disabled)
+        crossLowThreshold()
+        actions.assertMonitoringServiceNotRunning()
+        assertFalse(hasAlarmNotification())
+        actions.enableBatteryAlarm()
+        assertTrue(awaitAlarmNotification(timeoutMs = 10_000L))
+    }
+
+    @Test
     fun stillLowAfterAnEnabledMonitoringInterruptionPostsFirstAlarmOnRecovery() {
         interruptEnabledMonitoring()
         crossLowThreshold()
@@ -85,7 +96,7 @@ class MissedLowBatteryRecoveryE2eTest {
     }
 
     @Test
-    fun pluggedInDuringInterruptionDoesNotRingOnRecovery() {
+    fun missedLowAlarmWaitsUntilUnplugged() {
         interruptEnabledMonitoring()
         crossLowThreshold()
         actions.runShell("dumpsys battery set ac 1")
@@ -97,6 +108,8 @@ class MissedLowBatteryRecoveryE2eTest {
         assertTrue("The low flag should still be set while charging below the warning", batteryStatus().isLow())
         recoverMonitoring()
         assertFalse("The low battery alarm rang while plugged in", awaitAlarmNotification(timeoutMs = 2_500L))
+        actions.runShell("dumpsys battery unplug")
+        assertTrue("The missed alarm did not ring on unplug", awaitAlarmNotification(timeoutMs = 10_000L))
     }
 
     private fun interruptEnabledMonitoring() {

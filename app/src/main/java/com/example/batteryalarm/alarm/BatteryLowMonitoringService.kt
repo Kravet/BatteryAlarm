@@ -49,6 +49,7 @@ class BatteryLowMonitoringService : Service() {
     private var receiverThread: HandlerThread? = null
     private var pendingSnapshot: Job? = null
     @Volatile private var batteryEventReceiver: BroadcastReceiver? = null
+    @Volatile private var monitoringId = serviceId
     private var promotedToForeground = false
     private var monitoringActive = false
 
@@ -65,6 +66,8 @@ class BatteryLowMonitoringService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand action=${intent?.action} startId=$startId")
         val attemptId = intent?.getStringExtra(EXTRA_ATTEMPT_ID)
+        val launchId = attemptId ?: serviceId
+        val trigger = if (intent == null) TRIGGER_STICKY_RESTART else TRIGGER_SERVICE_PROMOTION
         val appVisibility = AppActivityLifecycleTracker.currentVisibility()
         analytics.recordSafely {
             logMonitoringServiceLifecycle(
@@ -73,13 +76,15 @@ class BatteryLowMonitoringService : Service() {
             )
         }
         try {
-            if (!startMonitoring(appVisibility)) {
+            monitoringId = launchId
+            if (!startMonitoring()) {
                 analytics.recordSafely {
                     logMonitoringLaunch(
-                        TRIGGER_SERVICE_PROMOTION,
+                        trigger,
                         OUTCOME_BLOCKED,
                         REASON_PROMOTION_DENIED,
                         appVisibility,
+                        launchId,
                     )
                 }
                 analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_BLOCKED) }
@@ -88,16 +93,18 @@ class BatteryLowMonitoringService : Service() {
                 stopSelfResult(startId)
                 return START_NOT_STICKY
             }
+            analytics.recordSafely { logMonitoringLaunch(trigger, OUTCOME_READY, null, appVisibility, launchId) }
             promotedToForeground = true
             coordinator.onMonitoringPromotionResult(attemptId, serviceId, promoted = true)
             Log.d(TAG, "Battery low monitoring started")
         } catch (exception: Exception) {
             analytics.recordSafely {
                 logMonitoringLaunch(
-                    TRIGGER_SERVICE_PROMOTION,
+                    trigger,
                     OUTCOME_FAILED,
                     boundedServiceFailure(exception),
                     appVisibility,
+                    launchId,
                 )
             }
             analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_FAILED) }
@@ -140,7 +147,7 @@ class BatteryLowMonitoringService : Service() {
         super.onDestroy()
     }
 
-    private fun startMonitoring(appVisibility: String): Boolean {
+    private fun startMonitoring(): Boolean {
         createChannelIfNeeded()
         val notification = buildMonitoringNotification()
         try {
@@ -158,9 +165,6 @@ class BatteryLowMonitoringService : Service() {
         registerBatteryEventReceiver()
         monitoringActive = true
         analytics.recordSafely { logMonitoringStateChanged("initialization_succeeded") }
-        analytics.recordSafely {
-            logMonitoringLaunch(TRIGGER_SERVICE_PROMOTION, OUTCOME_READY, null, appVisibility)
-        }
         analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_MONITORING) }
         return true
     }
@@ -194,29 +198,33 @@ class BatteryLowMonitoringService : Service() {
                 if (batteryEventReceiver !== this) return
                 when (intent.action) {
                     Intent.ACTION_BATTERY_LOW -> {
-                        if (!checkpoint.onSystemBatteryLow()) return
+                        val snapshot = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                        if ((snapshot?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0) return
+                        val episode = checkpoint.beginLiveLow() ?: return
                         Log.d(TAG, "ACTION_BATTERY_LOW received")
-                        analytics.recordSafely { logBatteryLowReceived() }
+                        analytics.recordSafely { logBatteryLowReceived(episode, monitoringId, "system_broadcast") }
                         val pendingResult = goAsync()
-                        batteryLowAlarmHandler.handleBatteryLow(context) {
+                        batteryLowAlarmHandler.handleBatteryLow(context, episode) {
                             pendingResult.finish()
                         }
                     }
                     Intent.ACTION_BATTERY_OKAY -> checkpoint.onBatteryOkay()
                     Intent.ACTION_POWER_CONNECTED -> {
                         // Plugging in below the warning is not evidence that the low episode ended.
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            val snapshot = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                            if (snapshot?.hasExtra(BatteryManager.EXTRA_BATTERY_LOW) == true &&
-                                !snapshot.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, true)
-                            ) checkpoint.onBatteryOkay() else checkpoint.disarm()
-                        }
+                        val snapshot = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                            snapshot?.hasExtra(BatteryManager.EXTRA_BATTERY_LOW) == true &&
+                            !snapshot.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, true)
+                        ) checkpoint.onBatteryOkay() else checkpoint.onPowerConnected()
                         Log.d(TAG, "ACTION_POWER_CONNECTED received")
                         analytics.recordSafely { logPowerConnectedReceived() }
                         val pendingResult = goAsync()
                         batteryLowAlarmHandler.handlePowerConnected {
                             pendingResult.finish()
                         }
+                    }
+                    Intent.ACTION_POWER_DISCONNECTED -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) checkForMissedBatteryLow()
                     }
                 }
             }
@@ -226,6 +234,7 @@ class BatteryLowMonitoringService : Service() {
             addAction(Intent.ACTION_BATTERY_LOW)
             addAction(Intent.ACTION_BATTERY_OKAY)
             addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
         }
         // Keep disk-backed episode transitions ordered with system broadcasts, off the main thread.
         val thread = HandlerThread("Battery events").apply { start() }
@@ -261,13 +270,16 @@ class BatteryLowMonitoringService : Service() {
         if (!snapshot.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false)) {
             checkpoint.onBatteryOkay()
         } else if (plugType != 0) {
-            checkpoint.disarm()
             Log.d(TAG, "Low-battery snapshot while plugged in")
-        } else if (checkpoint.claimMissedLow()) {
-            Log.d(TAG, "Recovering a missed low-battery event")
-            batteryLowAlarmHandler.handleBatteryLow(this) {}
         } else {
-            Log.d(TAG, "Low-battery snapshot without new episode evidence")
+            val episode = checkpoint.beginSnapshotLow()
+            if (episode == null) {
+                Log.d(TAG, "Low-battery snapshot without new episode evidence")
+                return
+            }
+            Log.d(TAG, "Delivering a low-battery episode from the current snapshot")
+            analytics.recordSafely { logBatteryLowReceived(episode, monitoringId, "low_snapshot") }
+            batteryLowAlarmHandler.handleBatteryLow(this, episode) {}
         }
     }
 
@@ -323,6 +335,7 @@ class BatteryLowMonitoringService : Service() {
         private const val EVENT_NULL_INTENT_START = "null_intent_start"
         private const val EVENT_DESTROYED = "destroyed"
         private const val TRIGGER_SERVICE_PROMOTION = "service_promotion"
+        private const val TRIGGER_STICKY_RESTART = "sticky_restart"
         private const val OUTCOME_BLOCKED = "blocked"
         private const val OUTCOME_FAILED = "failed"
         private const val OUTCOME_READY = "ready"

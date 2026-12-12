@@ -30,7 +30,7 @@ class AndroidAlarmSettingsRepository(
     override suspend fun setAlarmEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             if (enabled != (preferences[KEY_ALARM_ENABLED] ?: false)) {
-                BatteryLowRecoveryCheckpoint.get(appContext).disarm()
+                updateBatteryEpisode(enabled)
             }
             preferences[KEY_ALARM_ENABLED] = enabled
         }
@@ -40,9 +40,14 @@ class AndroidAlarmSettingsRepository(
         dataStore.edit { preferences ->
             val current = preferences[KEY_ALARM_ENABLED] ?: false
             // Invalidate before changing session, even if the process dies before collection.
-            BatteryLowRecoveryCheckpoint.get(appContext).disarm()
+            updateBatteryEpisode(!current)
             preferences[KEY_ALARM_ENABLED] = !current
         }
+    }
+
+    private fun updateBatteryEpisode(enabled: Boolean) {
+        val checkpoint = BatteryLowRecoveryCheckpoint.get(appContext)
+        if (enabled) checkpoint.prepareEnable() else checkpoint.disarm()
     }
 
     private companion object {

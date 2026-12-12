@@ -9,27 +9,27 @@ interface AppAnalytics {
 
     fun logTestAlarmFailed()
 
-    fun logAlarmStarted(reason: String, hourOfDay: Int)
+    fun logAlarmStarted(reason: String, hourOfDay: Int, alarmId: String?)
 
-    fun logAlarmStartBlocked(source: String, result: String)
+    fun logAlarmStartBlocked(source: String, result: String, alarmId: String?)
 
-    fun logAlarmStartFailed(source: String, reason: String)
+    fun logAlarmStartFailed(source: String, reason: String, alarmId: String?)
 
-    fun logAlarmStopped(reason: String, durationSec: Long?)
+    fun logAlarmStopped(reason: String, durationSec: Long?, alarmId: String?)
 
-    fun logBatteryLowReceived()
+    fun logBatteryLowReceived(alarmId: String, monitoringId: String, trigger: String)
 
     fun logPowerConnectedReceived()
 
     fun logAlarmScreenForeground(reason: String)
 
-    fun logAlarmDismissRequested(source: String)
+    fun logAlarmDismissRequested(source: String, alarmId: String?)
 
-    fun logAlarmOutputResult(source: String, output: String, status: String)
+    fun logAlarmOutputResult(source: String, output: String, status: String, alarmId: String?)
 
     fun logMonitoringStateChanged(state: String)
 
-    fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String)
+    fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String, monitoringId: String?)
 
     fun logMonitoringDesiredActual(desired: Boolean, actual: String)
 

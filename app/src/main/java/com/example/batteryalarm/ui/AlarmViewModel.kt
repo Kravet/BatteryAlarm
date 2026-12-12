@@ -5,6 +5,7 @@ import com.example.batteryalarm.domain.AlarmController
 import com.example.batteryalarm.domain.AlarmStartReason
 import com.example.batteryalarm.domain.AlarmState
 import com.example.batteryalarm.domain.AlarmStopReason
+import com.example.batteryalarm.domain.AlarmStopResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
@@ -17,7 +18,9 @@ class AlarmViewModel @Inject constructor(
     fun activeAlarmStartReason(): AlarmStartReason? =
         (alarmController.state as? AlarmState.Active)?.startReason
 
-    fun onDismissAlarmClick() {
-        alarmController.stopAlarm(AlarmStopReason.UserDismissed)
-    }
+    fun activeAlarmId(): String? = (alarmController.state as? AlarmState.Active)?.alarmId
+
+    fun onDismissAlarmClick(alarmId: String? = null): AlarmStopResult =
+        if (alarmId == null) alarmController.stopAlarm(AlarmStopReason.UserDismissed)
+        else alarmController.stopAlarm(AlarmStopReason.UserDismissed, alarmId)
 }

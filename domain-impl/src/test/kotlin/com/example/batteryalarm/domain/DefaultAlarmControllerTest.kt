@@ -112,6 +112,24 @@ class DefaultAlarmControllerTest {
     }
 
     @Test
+    fun `real low alarm replaces an active test alarm`() = runTest {
+        val notifier = FakeAlarmNotifier()
+        val controller = createController(notifier = notifier)
+        controller.startAlarm(AlarmStartReason.TestAlarmFlow, "test-episode")
+
+        val result = controller.startAlarm(AlarmStartReason.SystemLowBattery, "real-episode")
+
+        val real = AlarmState.Active(AlarmStartReason.SystemLowBattery, "real-episode")
+        assertEquals(AlarmStartResult.Started(real), result)
+        assertEquals(listOf(AlarmStartReason.TestAlarmFlow, AlarmStartReason.SystemLowBattery), notifier.startedReasons)
+        assertEquals(1, notifier.clearCount)
+        assertEquals(AlarmStopResult.Superseded, controller.stopAlarm(AlarmStopReason.UserDismissed, "test-episode"))
+        assertEquals(real, controller.state)
+        assertEquals(AlarmStartResult.AlreadyActive(real), controller.startAlarm(AlarmStartReason.SystemLowBattery))
+        assertEquals(1, notifier.clearCount)
+    }
+
+    @Test
     fun `when active alarm is dismissed by user, then stopAlarm stops outputs and returns to idle`() = runTest {
         val soundPlayer = FakeAlarmSoundPlayer()
         val vibrator = FakeAlarmVibrator()
@@ -216,12 +234,12 @@ class DefaultAlarmControllerTest {
     }
 
     @Test
-    fun `when startup output fails then started outputs are cleaned and state stays idle`() = runTest {
+    fun `when notification startup fails then sound and vibration remain active`() = runTest {
         val sound = FakeAlarmSoundPlayer()
         val vibrator = FakeAlarmVibrator()
         var clears = 0
         val notifier = object : AlarmNotifier {
-            override fun showAlarmStarted(reason: AlarmStartReason) {
+            override fun showAlarmStarted(reason: AlarmStartReason, alarmId: String?): Boolean {
                 throw IllegalStateException("notification unavailable")
             }
             override fun clearAlarm() {
@@ -234,23 +252,49 @@ class DefaultAlarmControllerTest {
             vibrator = vibrator,
             notifier = notifier,
         )
-        try {
-            controller.startAlarm(AlarmStartReason.SystemLowBattery)
-            fail("Expected notification failure")
-        } catch (expected: IllegalStateException) {
-            assertEquals("notification unavailable", expected.message)
-        }
+        val result = controller.startAlarm(AlarmStartReason.SystemLowBattery)
+        assertTrue(result is AlarmStartResult.Started)
+        assertEquals(AlarmState.Active(AlarmStartReason.SystemLowBattery), controller.state)
+        assertEquals(0, sound.stopCount)
+        assertEquals(0, vibrator.stopCount)
+        assertEquals(1, clears)
 
+        controller.stopAlarm(AlarmStopReason.UserDismissed)
         assertEquals(AlarmState.Idle, controller.state)
         assertEquals(1, sound.stopCount)
         assertEquals(1, vibrator.stopCount)
-        assertEquals(1, clears)
+    }
+
+    @Test
+    fun `when no output is available then start fails and leaves the controller idle`() = runTest {
+        val controller = DefaultAlarmController(
+            settingsRepository = FakeAlarmSettingsRepository(enabled = true),
+            soundPlayer = object : AlarmSoundPlayer {
+                override fun startLooping(reason: AlarmStartReason, alarmId: String?) = false
+                override fun stop() = Unit
+            },
+            vibrator = object : AlarmVibrator {
+                override fun startLooping(reason: AlarmStartReason, alarmId: String?) = false
+                override fun stop() = Unit
+            },
+            notifier = object : AlarmNotifier {
+                override fun showAlarmStarted(reason: AlarmStartReason, alarmId: String?) = false
+                override fun clearAlarm() = Unit
+            },
+        )
+        try {
+            controller.startAlarm(AlarmStartReason.SystemLowBattery)
+            fail("Expected no available output")
+        } catch (expected: IllegalStateException) {
+            assertEquals("No alarm output available", expected.message)
+        }
+        assertEquals(AlarmState.Idle, controller.state)
     }
 
     @Test
     fun `when sound stop fails then remaining outputs are stopped and state is idle`() = runTest {
         val sound = object : AlarmSoundPlayer {
-            override fun startLooping(reason: AlarmStartReason) = Unit
+            override fun startLooping(reason: AlarmStartReason, alarmId: String?) = true
             override fun stop() {
                 throw IllegalStateException("sound cleanup failed")
             }
@@ -282,10 +326,11 @@ class DefaultAlarmControllerTest {
         val releaseOutput = CountDownLatch(1)
         val soundStarts = AtomicInteger(0)
         val sound = object : AlarmSoundPlayer {
-            override fun startLooping(reason: AlarmStartReason) {
+            override fun startLooping(reason: AlarmStartReason, alarmId: String?): Boolean {
                 soundStarts.incrementAndGet()
                 firstOutputStarted.countDown()
                 check(releaseOutput.await(5, TimeUnit.SECONDS)) { "Timed out waiting for startup" }
+                return true
             }
             override fun stop() = Unit
         }
@@ -351,9 +396,10 @@ private class FakeAlarmSoundPlayer : AlarmSoundPlayer {
     var stopCount = 0
         private set
 
-    override fun startLooping(reason: AlarmStartReason) {
+    override fun startLooping(reason: AlarmStartReason, alarmId: String?): Boolean {
         startLoopingCount += 1
         startedReasons += reason
+        return true
     }
 
     override fun stop() {
@@ -368,9 +414,10 @@ private class FakeAlarmVibrator : AlarmVibrator {
     var stopCount = 0
         private set
 
-    override fun startLooping(reason: AlarmStartReason) {
+    override fun startLooping(reason: AlarmStartReason, alarmId: String?): Boolean {
         startLoopingCount += 1
         startedReasons += reason
+        return true
     }
 
     override fun stop() {
@@ -383,8 +430,9 @@ private class FakeAlarmNotifier : AlarmNotifier {
     var clearCount = 0
         private set
 
-    override fun showAlarmStarted(reason: AlarmStartReason) {
+    override fun showAlarmStarted(reason: AlarmStartReason, alarmId: String?): Boolean {
         startedReasons += reason
+        return true
     }
 
     override fun clearAlarm() {

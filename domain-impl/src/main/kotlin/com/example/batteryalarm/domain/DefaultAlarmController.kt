@@ -15,7 +15,12 @@ internal class DefaultAlarmController(
     override val state: AlarmState
         get() = synchronized(lock) { currentState }
 
-    override suspend fun startAlarm(reason: AlarmStartReason): AlarmStartResult {
+    override suspend fun startAlarm(reason: AlarmStartReason): AlarmStartResult = start(reason, null)
+
+    override suspend fun startAlarm(reason: AlarmStartReason, alarmId: String): AlarmStartResult =
+        start(reason, alarmId)
+
+    private suspend fun start(reason: AlarmStartReason, alarmId: String?): AlarmStartResult {
         // A stop that happens during the suspend check invalidates this older start request.
         val startingGeneration = synchronized(lock) { stopGeneration }
         // This is the only suspension point; never hold the monitor across it.
@@ -29,31 +34,51 @@ internal class DefaultAlarmController(
             }
             val activeState = currentState as? AlarmState.Active
             if (activeState != null) {
-                return@synchronized AlarmStartResult.AlreadyActive(activeState)
+                if (reason != AlarmStartReason.SystemLowBattery || activeState.startReason != AlarmStartReason.TestAlarmFlow) {
+                    return@synchronized AlarmStartResult.AlreadyActive(activeState)
+                }
+                // Output cleanup always clears the old state and attempts all channels.
+                runCatching { stopAlarm(AlarmStopReason.ReplacedByRealAlarm) }
             }
 
-            val newState = AlarmState.Active(startReason = reason)
-            try {
-                soundPlayer.startLooping(reason)
-                vibrator.startLooping(reason)
-                notifier.showAlarmStarted(reason)
-                currentState = newState
-                AlarmStartResult.Started(newState)
-            } catch (exception: Exception) {
-                // Partial startup must not leave a sound, vibration or notification behind.
-                runCatching { soundPlayer.stop() }
-                runCatching { vibrator.stop() }
-                runCatching { notifier.clearAlarm() }
-                throw exception
+            val newState = AlarmState.Active(startReason = reason, alarmId = alarmId)
+            var failure: Exception? = null
+            fun startOutput(start: () -> Boolean, cleanUp: () -> Unit): Boolean {
+                try {
+                    if (start()) return true
+                } catch (exception: Exception) {
+                    failure = failure?.also {
+                        if (it !== exception) it.addSuppressed(exception)
+                    } ?: exception
+                }
+                runCatching(cleanUp)
+                return false
             }
+
+            val soundStarted = startOutput({ soundPlayer.startLooping(reason, alarmId) }, soundPlayer::stop)
+            val vibrationStarted = startOutput({ vibrator.startLooping(reason, alarmId) }, vibrator::stop)
+            val notificationStarted = startOutput({ notifier.showAlarmStarted(reason, alarmId) }, notifier::clearAlarm)
+            if (!soundStarted && !vibrationStarted && !notificationStarted) {
+                throw failure ?: IllegalStateException("No alarm output available")
+            }
+            currentState = newState
+            AlarmStartResult.Started(newState)
         }
     }
 
-    override fun stopAlarm(reason: AlarmStopReason): AlarmStopResult = synchronized(lock) {
+    override fun stopAlarm(reason: AlarmStopReason): AlarmStopResult = stop(reason, null)
+
+    override fun stopAlarm(reason: AlarmStopReason, expectedAlarmId: String): AlarmStopResult =
+        stop(reason, expectedAlarmId)
+
+    private fun stop(reason: AlarmStopReason, expectedAlarmId: String?): AlarmStopResult = synchronized(lock) {
+        val activeState = currentState as? AlarmState.Active
+        if (expectedAlarmId != null && activeState?.alarmId != expectedAlarmId) {
+            return@synchronized AlarmStopResult.Superseded
+        }
         // Invalidate pending start requests even if the alarm has not started yet.
         stopGeneration++
-        val activeState = currentState as? AlarmState.Active
-            ?: return@synchronized AlarmStopResult.AlreadyIdle
+        if (activeState == null) return@synchronized AlarmStopResult.AlreadyIdle
 
         // A failing output must not prevent cleanup of the other outputs or state.
         try {

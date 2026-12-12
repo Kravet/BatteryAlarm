@@ -39,23 +39,23 @@ class FakeAppAnalytics : AppAnalytics {
         testAlarmFailedCount += 1
     }
 
-    override fun logAlarmStarted(reason: String, hourOfDay: Int) {
+    override fun logAlarmStarted(reason: String, hourOfDay: Int, alarmId: String?) {
         alarmStarted += reason to hourOfDay
     }
 
-    override fun logAlarmStartBlocked(source: String, result: String) {
+    override fun logAlarmStartBlocked(source: String, result: String, alarmId: String?) {
         alarmStartBlocked += source to result
     }
 
-    override fun logAlarmStartFailed(source: String, reason: String) {
+    override fun logAlarmStartFailed(source: String, reason: String, alarmId: String?) {
         alarmStartFailed += source to reason
     }
 
-    override fun logAlarmStopped(reason: String, durationSec: Long?) {
+    override fun logAlarmStopped(reason: String, durationSec: Long?, alarmId: String?) {
         alarmStopped += reason to durationSec
     }
 
-    override fun logBatteryLowReceived() {
+    override fun logBatteryLowReceived(alarmId: String, monitoringId: String, trigger: String) {
         batteryLowReceivedCount += 1
     }
 
@@ -67,11 +67,11 @@ class FakeAppAnalytics : AppAnalytics {
         alarmScreenForeground += reason
     }
 
-    override fun logAlarmDismissRequested(source: String) {
+    override fun logAlarmDismissRequested(source: String, alarmId: String?) {
         alarmDismissRequested += source
     }
 
-    override fun logAlarmOutputResult(source: String, output: String, status: String) {
+    override fun logAlarmOutputResult(source: String, output: String, status: String, alarmId: String?) {
         alarmOutputResults += Triple(source, output, status)
     }
 
@@ -79,7 +79,7 @@ class FakeAppAnalytics : AppAnalytics {
         monitoringStates += state
     }
 
-    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String) {
+    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String, monitoringId: String?) {
         monitoringLaunches += Triple(trigger, outcome, reason)
         monitoringLaunchVisibilities += appVisibility
     }

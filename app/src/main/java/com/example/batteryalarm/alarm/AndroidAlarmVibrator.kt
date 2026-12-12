@@ -18,17 +18,17 @@ class AndroidAlarmVibrator(
     private val lock = Any()
     private val vibrator = context.getSystemService(Vibrator::class.java)
 
-    override fun startLooping(reason: AlarmStartReason) {
+    override fun startLooping(reason: AlarmStartReason, alarmId: String?): Boolean =
         synchronized(lock) {
             stopLocked()
             val vibrator = vibrator ?: run {
-                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_UNAVAILABLE) }
-                return
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_UNAVAILABLE, alarmId) }
+                return@synchronized false
             }
             if (!vibrator.hasVibrator()) {
                 Log.w(TAG, "Device has no vibrator")
-                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_UNAVAILABLE) }
-                return
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_UNAVAILABLE, alarmId) }
+                return@synchronized false
             }
 
             try {
@@ -46,14 +46,14 @@ class AndroidAlarmVibrator(
                     @Suppress("DEPRECATION")
                     vibrator.vibrate(ALARM_PATTERN, REPEAT_INDEX)
                 }
-                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_REQUEST_SUBMITTED) }
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_REQUEST_SUBMITTED, alarmId) }
             } catch (exception: Exception) {
-                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_ERROR) }
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_VIBRATION, STATUS_ERROR, alarmId) }
                 throw exception
             }
             Log.d(TAG, "Started looping alarm vibration")
+            true
         }
-    }
 
     override fun stop() {
         synchronized(lock) {

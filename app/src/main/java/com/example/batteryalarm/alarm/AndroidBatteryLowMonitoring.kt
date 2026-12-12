@@ -40,7 +40,7 @@ class AndroidBatteryLowMonitoring @Inject constructor(
                     BatteryLowMonitoringService.startIntent(appContext, requireNotNull(attemptId)),
                 )
                 analytics.recordSafely {
-                    logMonitoringLaunch(TRIGGER_SETTINGS, OUTCOME_REQUESTED, null, appVisibility)
+                    logMonitoringLaunch(TRIGGER_SETTINGS, OUTCOME_REQUESTED, null, appVisibility, attemptId)
                 }
             } catch (exception: Exception) {
                 analytics.recordSafely {
@@ -49,6 +49,7 @@ class AndroidBatteryLowMonitoring @Inject constructor(
                         OUTCOME_FAILED,
                         boundedStartFailure(exception),
                         appVisibility,
+                        attemptId,
                     )
                 }
                 analytics.recordSafely { logMonitoringDesiredActual(desired = true, actual = ACTUAL_FAILED) }

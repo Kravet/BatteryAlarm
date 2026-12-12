@@ -10,11 +10,12 @@ class AlarmDiagnosticEventBuilderTest {
             source = "test",
             output = "sound",
             status = "playback_requested",
+            alarmId = "episode-1",
         )
 
         assertEquals("alarm_output_result", event.name)
         assertEquals(
-            mapOf("source" to "test", "output" to "sound", "status" to "playback_requested"),
+            mapOf("source" to "test", "output" to "sound", "status" to "playback_requested", "alarm_id" to "episode-1"),
             event.parameters,
         )
     }
@@ -26,12 +27,14 @@ class AlarmDiagnosticEventBuilderTest {
             outcome = "blocked",
             reason = "foreground_promotion_denied",
             appVisibility = "background",
+            monitoringId = "request-1",
         )
         val ready = AlarmDiagnosticEventBuilder.monitoringLaunch(
             trigger = "service_promotion",
             outcome = "ready",
             reason = null,
             appVisibility = "visible",
+            monitoringId = "request-1",
         )
 
         assertEquals(
@@ -40,11 +43,15 @@ class AlarmDiagnosticEventBuilderTest {
                 "outcome" to "blocked",
                 "app_visibility" to "background",
                 "reason" to "foreground_promotion_denied",
+                "monitoring_id" to "request-1",
             ),
             blocked.parameters,
         )
         assertEquals(
-            mapOf("trigger" to "service_promotion", "outcome" to "ready", "app_visibility" to "visible"),
+            mapOf(
+                "trigger" to "service_promotion", "outcome" to "ready",
+                "app_visibility" to "visible", "monitoring_id" to "request-1",
+            ),
             ready.parameters,
         )
     }

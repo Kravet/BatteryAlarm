@@ -27,8 +27,10 @@ class BatteryLowAlarmHandler @Inject constructor(
     private val pendingLows = mutableSetOf<Job>()
     private var latestPowerConnection: Job? = null
 
-    fun handleBatteryLow(context: Context, onFinished: () -> Unit) {
+    fun handleBatteryLow(context: Context, episode: String? = null, onFinished: () -> Unit) {
         Log.d(TAG, "Handling battery low event")
+        val checkpoint = episode?.let { BatteryLowRecoveryCheckpoint.get(context) }
+        var delivered = false
         val job = synchronized(batteryEventsLock) {
             val precedingPowerConnection = latestPowerConnection
             scope.launch(start = CoroutineStart.LAZY) {
@@ -38,13 +40,23 @@ class BatteryLowAlarmHandler @Inject constructor(
                     },
                 ) {
                     precedingPowerConnection?.join()
-                    triggerAlarm(AlarmStartReason.SystemLowBattery)
+                    val result = triggerAlarm(AlarmStartReason.SystemLowBattery, episode)
+                    delivered = when (result) {
+                        is AlarmStartResult.Started -> true
+                        is AlarmStartResult.AlreadyActive ->
+                            result.state.startReason == AlarmStartReason.SystemLowBattery
+                        else -> false
+                    }
+                    if (delivered && episode != null) {
+                        checkpoint?.markDelivered(episode)
+                    }
                 }
             }.also { pendingLows.add(it) }
         }
         // A superseded LOW can be canceled before its coroutine body ever runs.
         job.invokeOnCompletion {
             synchronized(batteryEventsLock) { pendingLows.remove(job) }
+            if (!delivered && episode != null) checkpoint?.releaseUndelivered(episode)
             onFinished()
         }
         job.start()
@@ -103,16 +115,10 @@ class BatteryLowAlarmHandler @Inject constructor(
         }
     }
 
-    private suspend fun triggerAlarm(reason: AlarmStartReason) {
-        val result = alarmController.startAlarm(reason)
+    private suspend fun triggerAlarm(reason: AlarmStartReason, alarmId: String? = null): AlarmStartResult {
+        val result = if (alarmId == null) alarmController.startAlarm(reason) else alarmController.startAlarm(reason, alarmId)
         Log.d(TAG, "startAlarm reason=$reason result=$result")
-        when (result) {
-            is AlarmStartResult.Started,
-            is AlarmStartResult.AlreadyActive,
-            AlarmStartResult.Disabled,
-            AlarmStartResult.Superseded,
-            -> Unit
-        }
+        return result
     }
 
     companion object {

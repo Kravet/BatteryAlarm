@@ -1,7 +1,8 @@
 package com.example.batteryalarm.domain
 
 interface AlarmNotifier {
-    fun showAlarmStarted(reason: AlarmStartReason)
+    /** Returns true when a notification request is submitted. */
+    fun showAlarmStarted(reason: AlarmStartReason, alarmId: String? = null): Boolean
 
     fun clearAlarm()
 }

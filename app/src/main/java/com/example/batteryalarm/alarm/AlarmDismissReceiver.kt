@@ -8,6 +8,7 @@ import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmController
 import com.example.batteryalarm.domain.AlarmStopReason
+import com.example.batteryalarm.domain.AlarmStopResult
 import com.example.batteryalarm.ui.AlarmActivity
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -22,9 +23,11 @@ class AlarmDismissReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         Log.d(TAG, "User dismissed alarm")
-        analytics.recordSafely { logAlarmDismissRequested(SOURCE_NOTIFICATION_ACTION) }
-        alarmController.stopAlarm(AlarmStopReason.UserDismissed)
-        context.startActivity(AlarmActivity.createFinishIntent(context))
+        val alarmId = intent.alarmId ?: return
+        analytics.recordSafely { logAlarmDismissRequested(SOURCE_NOTIFICATION_ACTION, alarmId) }
+        if (alarmController.stopAlarm(AlarmStopReason.UserDismissed, alarmId) is AlarmStopResult.Stopped) {
+            context.startActivity(AlarmActivity.createFinishIntent(context))
+        }
     }
 
     private companion object {

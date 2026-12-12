@@ -30,34 +30,38 @@ class FirebaseAppAnalytics @Inject constructor(
         log(EVENT_TEST_ALARM_FAILED)
     }
 
-    override fun logAlarmStarted(reason: String, hourOfDay: Int) {
+    override fun logAlarmStarted(reason: String, hourOfDay: Int, alarmId: String?) {
         alarmStartedAtEpochMs = System.currentTimeMillis()
         log(EVENT_ALARM_STARTED) {
+            alarmId?.let { putString("alarm_id", it) }
             putString(PARAM_REASON, reason)
             putLong(PARAM_HOUR_OF_DAY, hourOfDay.toLong())
         }
     }
 
-    override fun logAlarmStartBlocked(source: String, result: String) {
+    override fun logAlarmStartBlocked(source: String, result: String, alarmId: String?) {
         log(EVENT_ALARM_START_BLOCKED) {
+            alarmId?.let { putString("alarm_id", it) }
             putString(PARAM_SOURCE, source)
             putString(PARAM_RESULT, result)
         }
     }
 
-    override fun logAlarmStartFailed(source: String, reason: String) {
+    override fun logAlarmStartFailed(source: String, reason: String, alarmId: String?) {
         log(EVENT_ALARM_START_FAILED) {
+            alarmId?.let { putString("alarm_id", it) }
             putString(PARAM_SOURCE, source)
             putString(PARAM_REASON, reason)
         }
     }
 
-    override fun logAlarmStopped(reason: String, durationSec: Long?) {
+    override fun logAlarmStopped(reason: String, durationSec: Long?, alarmId: String?) {
         val startedAt = alarmStartedAtEpochMs
         alarmStartedAtEpochMs = null
         val resolvedDurationSec = durationSec
             ?: startedAt?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0L) }
         log(EVENT_ALARM_STOPPED) {
+            alarmId?.let { putString("alarm_id", it) }
             putString(PARAM_REASON, reason)
             if (resolvedDurationSec != null) {
                 putLong(PARAM_DURATION_SEC, resolvedDurationSec)
@@ -65,8 +69,12 @@ class FirebaseAppAnalytics @Inject constructor(
         }
     }
 
-    override fun logBatteryLowReceived() {
-        log(EVENT_BATTERY_LOW_RECEIVED)
+    override fun logBatteryLowReceived(alarmId: String, monitoringId: String, trigger: String) {
+        log(EVENT_BATTERY_LOW_RECEIVED) {
+            putString("alarm_id", alarmId)
+            putString("monitoring_id", monitoringId)
+            putString("trigger", trigger)
+        }
     }
 
     override fun logPowerConnectedReceived() {
@@ -79,14 +87,15 @@ class FirebaseAppAnalytics @Inject constructor(
         }
     }
 
-    override fun logAlarmDismissRequested(source: String) {
+    override fun logAlarmDismissRequested(source: String, alarmId: String?) {
         log(EVENT_ALARM_DISMISS_REQUESTED) {
+            alarmId?.let { putString("alarm_id", it) }
             putString(PARAM_SOURCE, source)
         }
     }
 
-    override fun logAlarmOutputResult(source: String, output: String, status: String) {
-        emit(AlarmDiagnosticEventBuilder.outputResult(source, output, status))
+    override fun logAlarmOutputResult(source: String, output: String, status: String, alarmId: String?) {
+        emit(AlarmDiagnosticEventBuilder.outputResult(source, output, status, alarmId))
     }
 
     override fun logMonitoringStateChanged(state: String) {
@@ -95,8 +104,8 @@ class FirebaseAppAnalytics @Inject constructor(
         }
     }
 
-    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String) {
-        emit(AlarmDiagnosticEventBuilder.monitoringLaunch(trigger, outcome, reason, appVisibility))
+    override fun logMonitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String, monitoringId: String?) {
+        emit(AlarmDiagnosticEventBuilder.monitoringLaunch(trigger, outcome, reason, appVisibility, monitoringId))
     }
 
     override fun logMonitoringDesiredActual(desired: Boolean, actual: String) {

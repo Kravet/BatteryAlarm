@@ -1,6 +1,8 @@
 package com.example.batteryalarm.alarm
 
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -13,80 +15,96 @@ class BatteryLowRecoveryCheckpointTest {
         BatteryLowRecoveryCheckpoint({ folder.root.resolve("checkpoint") }, { boot })
             .apply { setMonitoringRequested(true) }
 
-    @Test fun newProcessClaimsProvenCrossingOnce() {
-        process().onBatteryOkay()
-        assertTrue(process().claimMissedLow())
-        assertFalse(process().claimMissedLow())
-    }
-
-    @Test fun liveLowDisarmsBeforeAcknowledgementAndDeath() {
-        process().apply { onBatteryOkay(); disarm() }
-        assertFalse(process().claimMissedLow())
-    }
-
-    @Test fun delayedRealBroadcastDoesNotReplayAnAlreadyRecoveredAndDismissedLow() {
-        process().onBatteryOkay()
-        val recreated = process()
-        assertTrue(recreated.claimMissedLow()) // User acknowledges this alarm before live delivery.
-        assertFalse(recreated.onSystemBatteryLow())
-        recreated.onBatteryOkay()
-        assertTrue(recreated.onSystemBatteryLow())
-    }
-
-    @Test fun powerOrANewReceiverCanAcceptGenuineLowAfterRecovery() {
+    @Test fun deliveredEpisodeIsNotReplayedInAnotherProcess() {
         val first = process()
         first.onBatteryOkay()
-        assertTrue(first.claimMissedLow())
-        first.disarm() // A physical power connection stops the episode.
-        assertTrue(first.onSystemBatteryLow()) // Android can notify again on unplug while low.
-        first.onBatteryOkay()
-        assertTrue(first.claimMissedLow())
-        first.beginRegistration()
-        assertTrue(first.onSystemBatteryLow())
+        val second = process()
+        val episode = requireNotNull(second.beginSnapshotLow())
+        second.markDelivered(episode)
+        assertNull(second.beginLiveLow())
+        assertNull(process().beginSnapshotLow())
     }
 
-    @Test fun unchangedDesiredStateCanRearmAfterInterruptedSettingsWrite() {
+    @Test fun chargingKeepsUnacknowledgedEpisodeEligibleAfterUnplug() {
         val first = process()
-        first.onBatteryOkay()
-        first.disarm() // Invalidate before changing settings; commit may fail.
-        assertFalse(first.claimMissedLow())
-        first.onBatteryOkay()
-        assertTrue(process().claimMissedLow())
+        assertNotNull(first.beginLiveLow())
+        first.onPowerConnected()
+        assertNotNull(process().beginSnapshotLow())
     }
 
-    @Test fun nonRemovableButWritableMarkerIsInvalidatedBeforeLiveAlarm() {
-        val path = folder.root.resolve("checkpoint")
-        val marker = object : java.io.File(path.path) { override fun delete() = false }
-        val state = BatteryLowRecoveryCheckpoint({ marker }, { 17 })
-        state.setMonitoringRequested(true)
+    @Test fun chargingDoesNotReopenAnAcknowledgedLowEpisode() {
+        val state = process()
+        state.markDelivered(requireNotNull(state.beginLiveLow()))
+        state.onPowerConnected()
+        assertNull(process().beginSnapshotLow())
+        assertNull(state.beginLiveLow())
+    }
+
+    @Test fun healthyBatteryReopensDeliveryAfterAnEpisode() {
+        val state = process()
+        val episode = requireNotNull(state.beginLiveLow())
+        state.markDelivered(episode)
         state.onBatteryOkay()
-        assertTrue(state.onSystemBatteryLow())
-        assertFalse(process().claimMissedLow())
+        assertNotNull(state.beginLiveLow())
     }
 
-    @Test fun storageFailureRefusesSyntheticClaimButDoesNotSuppressRealLow() {
+    @Test fun storageFailureRefusesSnapshotButDoesNotSuppressLiveLow() {
         val path = folder.root.resolve("checkpoint")
         path.mkdir()
-        path.resolve("cannot-delete-nonempty-directory").createNewFile()
+        path.resolve("cannot-replace-nonempty-directory").createNewFile()
         val failures = mutableListOf<Exception>()
         val state = BatteryLowRecoveryCheckpoint({ path }, { 17 }, failures::add)
         state.setMonitoringRequested(true)
         state.onBatteryOkay()
-        assertFalse(state.claimMissedLow())
-        assertTrue(state.onSystemBatteryLow())
+        assertNull(state.beginSnapshotLow())
+        assertNotNull(state.beginLiveLow())
         assertTrue(failures.isNotEmpty())
     }
 
-    @Test fun noHistoryOrUnknownBootCannotReplayOnColdStart() {
-        assertFalse(process().claimMissedLow())
-        process(-1).onBatteryOkay()
-        assertFalse(process(-1).claimMissedLow())
+    @Test fun unknownBootPreventsSnapshotReplay() {
+        assertNull(process(-1).beginSnapshotLow())
     }
 
-    @Test fun proofDoesNotSurviveRebootOrDisableAndReenable() {
-        process().onBatteryOkay()
-        assertFalse(process(18).claimMissedLow())
-        process().apply { onBatteryOkay(); setMonitoringRequested(false); onBatteryOkay() }
-        assertFalse(process().claimMissedLow())
+    @Test fun oldBootDoesNotCarryPendingEpisodeForward() {
+        val before = process().beginSnapshotLow()
+        val after = process(18).beginSnapshotLow()
+        assertNotNull(after)
+        assertTrue(before != after)
+    }
+
+    @Test fun disabledSessionCannotReplayPendingEpisode() {
+        val state = process()
+        assertNotNull(state.beginSnapshotLow())
+        state.setMonitoringRequested(false)
+        assertNull(process().beginSnapshotLow())
+        state.prepareEnable()
+        state.setMonitoringRequested(true)
+        assertNotNull(state.beginSnapshotLow())
+    }
+
+    @Test fun lowAtFirstSnapshotSurvivesProcessDeathBeforeDelivery() {
+        val first = process().beginSnapshotLow()
+        assertNotNull(first)
+        val restarted = process()
+        assertEquals(first, restarted.beginSnapshotLow())
+        restarted.markDelivered(requireNotNull(first))
+        assertNull(process().beginSnapshotLow())
+    }
+
+    @Test fun failedDeliveryCanReuseEpisodeOnLaterTriggerInSameProcess() {
+        val state = process()
+        val episode = requireNotNull(state.beginSnapshotLow())
+        assertNull(state.beginSnapshotLow())
+        state.releaseUndelivered(episode)
+        assertEquals(episode, state.beginSnapshotLow())
+    }
+
+    @Test fun oldDeliveryCannotAcknowledgeASecondEpisodeAfterCharging() {
+        val state = process()
+        val first = requireNotNull(state.beginLiveLow())
+        state.onPowerConnected()
+        val second = requireNotNull(state.beginLiveLow())
+        state.markDelivered(first)
+        assertEquals(second, process().beginSnapshotLow())
     }
 }

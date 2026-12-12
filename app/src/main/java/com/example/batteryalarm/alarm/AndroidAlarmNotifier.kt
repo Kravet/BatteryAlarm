@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -24,17 +25,24 @@ class AndroidAlarmNotifier(
     private val notificationManager =
         context.getSystemService(NotificationManager::class.java)
 
-    override fun showAlarmStarted(reason: AlarmStartReason) {
+    override fun showAlarmStarted(reason: AlarmStartReason, alarmId: String?): Boolean {
         createChannelIfNeeded()
+        if (!notificationManager.areNotificationsEnabled() ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                notificationManager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE)
+        ) {
+            analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_NOTIFICATION, STATUS_BLOCKED, alarmId) }
+            return false
+        }
 
         val contentPendingIntent = PendingIntent.getActivity(
             context,
             REQUEST_CONTENT,
-            AlarmActivity.createAppLaunchAlarmIntent(context),
+            AlarmActivity.createAppLaunchAlarmIntent(context).setAlarmIdentity(alarmId),
             pendingIntentFlags(),
         )
 
-        val fullScreenIntent = AlarmActivity.createAlarmIntent(context)
+        val fullScreenIntent = AlarmActivity.createAlarmIntent(context).setAlarmIdentity(alarmId)
         val fullScreenPendingIntent = PendingIntent.getActivity(
             context,
             REQUEST_FULL_SCREEN,
@@ -42,7 +50,7 @@ class AndroidAlarmNotifier(
             pendingIntentFlags(),
         )
 
-        val dismissIntent = Intent(context, AlarmDismissReceiver::class.java)
+        val dismissIntent = Intent(context, AlarmDismissReceiver::class.java).setAlarmIdentity(alarmId)
         val dismissPendingIntent = PendingIntent.getBroadcast(
             context,
             REQUEST_DISMISS,
@@ -74,12 +82,13 @@ class AndroidAlarmNotifier(
 
         try {
             notificationManager.notify(ALARM_NOTIFICATION_ID, notification)
-            analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_NOTIFICATION, STATUS_NOTIFY_RETURNED) }
+            analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_NOTIFICATION, STATUS_NOTIFY_RETURNED, alarmId) }
         } catch (exception: Exception) {
-            analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_NOTIFICATION, STATUS_ERROR) }
+            analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_NOTIFICATION, STATUS_ERROR, alarmId) }
             throw exception
         }
         Log.d(TAG, "Posted alarm notification, reason=$reason")
+        return true
     }
 
     override fun clearAlarm() {
@@ -117,6 +126,7 @@ class AndroidAlarmNotifier(
         private const val TAG = "AndroidAlarmNotifier"
         private const val OUTPUT_NOTIFICATION = "notification"
         private const val STATUS_NOTIFY_RETURNED = "notify_returned"
+        private const val STATUS_BLOCKED = "blocked"
         private const val STATUS_ERROR = "error"
         const val CHANNEL_ID = "battery_alarm"
         const val ALARM_NOTIFICATION_ID = 1001
@@ -126,6 +136,12 @@ class AndroidAlarmNotifier(
         private const val REQUEST_DISMISS = 2002
     }
 }
+
+internal val Intent.alarmId: String?
+    get() = data?.takeIf { it.scheme == "battery-alarm" }?.schemeSpecificPart
+
+private fun Intent.setAlarmIdentity(alarmId: String?): Intent =
+    if (alarmId == null) this else setData(Uri.fromParts("battery-alarm", alarmId, null))
 
 private fun AlarmStartReason.analyticsValue(): String = when (this) {
     AlarmStartReason.SystemLowBattery -> "system_low_battery"

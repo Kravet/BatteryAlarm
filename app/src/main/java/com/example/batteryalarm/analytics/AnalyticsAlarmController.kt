@@ -8,6 +8,7 @@ import com.example.batteryalarm.domain.AlarmStopReason
 import com.example.batteryalarm.domain.AlarmStopResult
 import kotlinx.coroutines.CancellationException
 import java.util.Calendar
+import java.util.UUID
 
 class AnalyticsAlarmController(
     private val delegate: AlarmController,
@@ -17,14 +18,17 @@ class AnalyticsAlarmController(
     override val state: AlarmState
         get() = delegate.state
 
-    override suspend fun startAlarm(reason: AlarmStartReason): AlarmStartResult {
+    override suspend fun startAlarm(reason: AlarmStartReason): AlarmStartResult =
+        startAlarm(reason, UUID.randomUUID().toString())
+
+    override suspend fun startAlarm(reason: AlarmStartReason, alarmId: String): AlarmStartResult {
         val result = try {
-            delegate.startAlarm(reason)
+            delegate.startAlarm(reason, alarmId)
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
             analytics.recordSafely {
-                logAlarmStartFailed(reason.toAnalyticsValue(), REASON_START_EXCEPTION)
+                logAlarmStartFailed(reason.toAnalyticsValue(), REASON_START_EXCEPTION, alarmId)
             }
             errorReporter.recordSafely("alarm_start", exception)
             throw exception
@@ -32,30 +36,37 @@ class AnalyticsAlarmController(
         when (result) {
             is AlarmStartResult.Started -> {
                 val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                analytics.recordSafely { logAlarmStarted(reason.toAnalyticsValue(), hourOfDay) }
+                analytics.recordSafely { logAlarmStarted(reason.toAnalyticsValue(), hourOfDay, alarmId) }
             }
             is AlarmStartResult.AlreadyActive -> {
-                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_ALREADY_ACTIVE) }
+                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_ALREADY_ACTIVE, alarmId) }
             }
             AlarmStartResult.Disabled -> {
-                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_DISABLED) }
+                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_DISABLED, alarmId) }
             }
             AlarmStartResult.Superseded -> {
-                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_SUPERSEDED) }
+                analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_SUPERSEDED, alarmId) }
             }
         }
         return result
     }
 
-    override fun stopAlarm(reason: AlarmStopReason): AlarmStopResult {
+    override fun stopAlarm(reason: AlarmStopReason): AlarmStopResult = stop(reason, null)
+
+    override fun stopAlarm(reason: AlarmStopReason, expectedAlarmId: String): AlarmStopResult =
+        stop(reason, expectedAlarmId)
+
+    private fun stop(reason: AlarmStopReason, expectedAlarmId: String?): AlarmStopResult {
         val result = try {
-            delegate.stopAlarm(reason)
+            if (expectedAlarmId == null) delegate.stopAlarm(reason) else delegate.stopAlarm(reason, expectedAlarmId)
         } catch (exception: Exception) {
             errorReporter.recordSafely("alarm_stop", exception)
             throw exception
         }
         if (result is AlarmStopResult.Stopped) {
-            analytics.recordSafely { logAlarmStopped(reason.toAnalyticsValue(), durationSec = null) }
+            analytics.recordSafely {
+                logAlarmStopped(reason.toAnalyticsValue(), durationSec = null, result.previousState.alarmId)
+            }
         }
         return result
     }
@@ -69,6 +80,7 @@ class AnalyticsAlarmController(
         AlarmStopReason.PowerConnected -> "power_connected"
         AlarmStopReason.SettingsDisabled -> "settings_disabled"
         AlarmStopReason.UserDismissed -> "user_dismissed"
+        AlarmStopReason.ReplacedByRealAlarm -> "replaced_by_real_alarm"
     }
 
     private companion object {

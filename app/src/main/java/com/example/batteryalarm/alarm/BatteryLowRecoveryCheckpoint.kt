@@ -5,25 +5,21 @@ import android.provider.Settings
 import android.util.Log
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 
-/** A one-shot proof: monitoring saw Android's non-low state in this boot and enabled session.
- * The file is not backed up. A process kill preserves it; reboot, disable, and real low do not.
- * Reads/writes run on the receiver thread or the settings collector, never per battery percentage.
- */
+/** Tracks one low episode across process recreation, scoped to the current boot. */
 internal class BatteryLowRecoveryCheckpoint(
     private val marker: () -> File,
     private val boot: () -> Int,
     private val storageFailure: (Exception) -> Unit = {},
 ) {
     private var requested = false
-    private var armedInProcess = false
-    private var suppressLateLiveLow = false
+    private var inFlight: String? = null
     private var invalidationFailed = false
 
     @Synchronized
     fun beginRegistration() {
-        // Only a continuously observed receiver can identify a delayed broadcast as an echo.
-        suppressLateLiveLow = false
+        inFlight = null
     }
 
     @Synchronized
@@ -34,54 +30,89 @@ internal class BatteryLowRecoveryCheckpoint(
 
     @Synchronized
     fun onBatteryOkay() {
-        suppressLateLiveLow = false
-        if (!requested) return
-        invalidationFailed = false
-        armedInProcess = true
-        val current = boot()
-        if (current >= 0) disk(false) {
-            val file = marker()
-            if (!file.isFile || file.readText() != current.toString()) file.writeText(current.toString())
-            true
+        if (requested) prepareEnable()
+    }
+
+    @Synchronized
+    fun onPowerConnected() {
+        inFlight = null
+        disk(Unit) {
+            if (readState().isPending()) writeState(ELIGIBLE)
         }
+    }
+
+    @Synchronized
+    fun prepareEnable() {
+        inFlight = null
+        invalidationFailed = !disk(false) { writeState(ELIGIBLE); true }
     }
 
     @Synchronized
     fun disarm() {
-        armedInProcess = false
-        suppressLateLiveLow = false
-        invalidationFailed = !disk(false) { eraseProof(marker()); true }
+        inFlight = null
+        invalidationFailed = !disk(false) { writeState(SUPPRESSED); true }
     }
 
     @Synchronized
-    fun onSystemBatteryLow(): Boolean {
-        if (suppressLateLiveLow) return false
-        disarm()
-        return true
+    fun beginLiveLow(): String? = beginLow(live = true)
+
+    @Synchronized
+    fun beginSnapshotLow(): String? = beginLow(live = false)
+
+    @Synchronized
+    fun markDelivered(episode: String) {
+        if (inFlight != episode) return
+        disk(false) { writeState(DELIVERED); true }
+        // Keep suppressing delayed broadcasts for this episode in the running process.
     }
 
     @Synchronized
-    fun claimMissedLow(): Boolean {
-        if (!requested || invalidationFailed) return false
-        val memory = armedInProcess
-        armedInProcess = false
-        return disk(false) {
-            val file = marker()
-            if (!file.exists()) return@disk memory
-            val current = boot()
-            val valid = current >= 0 && file.readText() == current.toString()
-            // Remove evidence before notifying: another process cannot claim the same episode.
-            eraseProof(file)
-            memory || valid
-        }.also { claimed -> if (claimed) suppressLateLiveLow = true }
+    fun releaseUndelivered(episode: String) {
+        if (inFlight == episode) inFlight = null
     }
 
-    private fun eraseProof(file: File) {
-        if (file.exists() && !file.delete()) {
-            // If unlink is denied but the file is writable, invalidate its contents instead.
-            file.writeText("")
+    private fun beginLow(live: Boolean): String? {
+        if (inFlight != null || (!live && (!requested || invalidationFailed || boot() < 0))) return null
+        val newEpisode = UUID.randomUUID().toString()
+        val episode = disk(if (live) newEpisode else null) {
+            val state = readState()
+            when {
+                state == DELIVERED || (state == SUPPRESSED && !live) -> null
+                state.isPending() -> state
+                else -> newEpisode.also { writeState(it) }
+            }
+        }
+        inFlight = episode
+        return episode
+    }
+
+    private fun readState(): String {
+        val file = marker()
+        if (!file.exists()) return ELIGIBLE
+        val record = file.readText()
+        // Upgrade from the previous numeric healthy-battery marker.
+        return if (record.substringBefore(':') == boot().toString()) {
+            record.substringAfter(':', ELIGIBLE)
+        } else {
+            ELIGIBLE
         }
     }
+
+    private fun writeState(state: String) {
+        val target = marker()
+        val temporary = File(target.parentFile, "${target.name}.pending")
+        try {
+            temporary.outputStream().use {
+                it.write("${boot()}:$state".toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            if (!temporary.renameTo(target)) throw IOException("Cannot replace battery episode")
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun String.isPending(): Boolean = length == UUID_LENGTH
 
     private inline fun <T> disk(fallback: T, operation: () -> T): T = try {
         operation()
@@ -91,6 +122,11 @@ internal class BatteryLowRecoveryCheckpoint(
     }
 
     companion object {
+        private const val ELIGIBLE = "eligible"
+        private const val SUPPRESSED = "suppressed"
+        private const val DELIVERED = "delivered"
+        private const val UUID_LENGTH = 36
+
         private var instance: BatteryLowRecoveryCheckpoint? = null
 
         @Synchronized

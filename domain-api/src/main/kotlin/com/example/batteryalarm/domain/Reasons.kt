@@ -9,4 +9,5 @@ enum class AlarmStopReason {
     PowerConnected,
     SettingsDisabled,
     UserDismissed,
+    ReplacedByRealAlarm,
 }

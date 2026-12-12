@@ -1,7 +1,8 @@
 package com.example.batteryalarm.domain
 
 interface AlarmSoundPlayer {
-    fun startLooping(reason: AlarmStartReason)
+    /** Returns true when the playback request starts. */
+    fun startLooping(reason: AlarmStartReason, alarmId: String? = null): Boolean
 
     fun stop()
 }

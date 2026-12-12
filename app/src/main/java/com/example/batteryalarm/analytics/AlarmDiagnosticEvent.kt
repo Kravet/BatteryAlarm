@@ -7,18 +7,26 @@ internal data class AlarmDiagnosticEvent(
 
 /** Small, deterministic event builders for the alarm/monitoring telemetry contract. */
 internal object AlarmDiagnosticEventBuilder {
-    fun outputResult(source: String, output: String, status: String) = AlarmDiagnosticEvent(
+    fun outputResult(source: String, output: String, status: String, alarmId: String? = null) = AlarmDiagnosticEvent(
         name = "alarm_output_result",
-        parameters = mapOf("source" to source, "output" to output, "status" to status),
+        parameters = buildMap {
+            put("source", source)
+            put("output", output)
+            put("status", status)
+            alarmId?.let { put("alarm_id", it) }
+        },
     )
 
-    fun monitoringLaunch(trigger: String, outcome: String, reason: String?, appVisibility: String) = AlarmDiagnosticEvent(
+    fun monitoringLaunch(
+        trigger: String, outcome: String, reason: String?, appVisibility: String, monitoringId: String? = null,
+    ) = AlarmDiagnosticEvent(
         name = "monitoring_launch",
         parameters = buildMap {
             put("trigger", trigger)
             put("outcome", outcome)
             put("app_visibility", appVisibility)
             reason?.let { put("reason", it) }
+            monitoringId?.let { put("monitoring_id", it) }
         },
     )
 
