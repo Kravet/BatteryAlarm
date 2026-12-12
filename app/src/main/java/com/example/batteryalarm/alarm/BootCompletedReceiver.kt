@@ -9,7 +9,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 /**
- * Wakes the process after reboot so the [AlarmSettingsCoordinator] can run.
+ * Wakes the process after reboot or app update so the [AlarmSettingsCoordinator] can run.
  *
  * The coordinator is the single owner of "settings -> monitoring": once started it
  * observes the persisted alarm setting and (re)starts the foreground monitoring
@@ -23,12 +23,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
     lateinit var alarmSettingsCoordinator: AlarmSettingsCoordinator
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
             return
         }
 
-        Log.d(TAG, "BOOT_COMPLETED received")
-        Log.d(TAG, "Ensuring alarm settings coordinator is started after boot")
+        Log.d(TAG, "Restoring monitoring after ${intent.action}")
         alarmSettingsCoordinator.start()
     }
 

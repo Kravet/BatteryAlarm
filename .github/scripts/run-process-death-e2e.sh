@@ -136,8 +136,8 @@ if [[ "${1:-}" == "--self-test" ]]; then
 fi
 mode="${1:-after-restart}"
 case "$mode" in
-  --check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged) ;;
-  *) echo "Usage: $0 [--self-test|--check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged]" >&2; exit 2 ;;
+  --check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged|reboot) ;;
+  *) echo "Usage: $0 [--self-test|--check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged|reboot]" >&2; exit 2 ;;
 esac
 if [[ -z "${ANDROID_SERIAL:-}" ]]; then
   validate_selected_emulator "" "" "" || exit 2
@@ -252,16 +252,31 @@ while (( SECONDS < stable_deadline )); do
 done
 echo "Normal app/service PID=$initial_pid is backgrounded and stable on $ANDROID_SERIAL."
 
-# Use the debug app's own UID to kill exactly the running PID. If run-as or
-# signaling is denied, stop and report that evidence; do not substitute force-stop.
-set +e
-"${ADB[@]}" shell "run-as $APP_ID /system/bin/sh -c 'kill -9 $initial_pid'" >"$KILL_OUT" 2>&1
-kill_status=$?
-set -e
-if [[ $kill_status -ne 0 ]]; then
-  echo "run-as PID kill failed (exit $kill_status):" >&2
-  cat "$KILL_OUT" >&2
-  exit 1
+if [[ "$mode" == reboot ]]; then
+  boot_before="$("${ADB[@]}" shell settings get global boot_count | tr -d '\r')"
+  "${ADB[@]}" reboot
+  boot_deadline=$((SECONDS + 180))
+  rebooted=false
+  while (( SECONDS < boot_deadline )); do
+    boot_now="$("${ADB[@]}" shell settings get global boot_count 2>/dev/null | tr -d '\r' || true)"
+    boot_complete="$("${ADB[@]}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+    if [[ "$boot_now" =~ ^[0-9]+$ && "$boot_now" != "$boot_before" && "$boot_complete" == 1 ]]; then
+      rebooted=true
+      break
+    fi
+    sleep 1
+  done
+  [[ "$rebooted" == true ]] || { echo "Emulator reboot did not complete." >&2; exit 1; }
+  echo "Boot count changed $boot_before -> $boot_now without reopening the app."
+  # PID numbers can repeat across different kernel boots.
+  initial_pid=0
+else
+  # Kill the exact PID without force-stop, which would disable normal restart.
+  if ! "${ADB[@]}" shell "run-as $APP_ID /system/bin/sh -c 'kill -9 $initial_pid'" >"$KILL_OUT" 2>&1; then
+    echo "run-as PID kill failed:" >&2
+    cat "$KILL_OUT" >&2
+    exit 1
+  fi
 fi
 
 if [[ "$mode" == during-gap || "$mode" == plugged-during-gap ]]; then
@@ -287,7 +302,7 @@ while (( SECONDS < restart_deadline )); do
 done
 if [[ -z "$new_pid" ]]; then
   echo "No new app PID appeared after killing normal PID $initial_pid; current list: ${current_pids:-empty}." >&2
-  cat "$KILL_OUT" >&2
+  [[ ! -f "$KILL_OUT" ]] || cat "$KILL_OUT" >&2
   exit 1
 fi
 
@@ -340,7 +355,7 @@ if [[ "$mode" == acknowledged || "$mode" == plugged-during-gap ]]; then
   echo "PASS: $mode stayed silent across normal process death."
   exit 0
 elif [[ "$mode" == during-gap ]]; then
-  await_log_for_pid "$MONITOR_TAG" "Recovering a missed low-battery event"
+  await_log_for_pid "$MONITOR_TAG" "Delivering a low-battery episode from the current snapshot"
 else
   # Trigger only after verifying the new process and receiver; MainActivity is not reopened.
   "${ADB[@]}" shell dumpsys battery unplug
@@ -370,6 +385,13 @@ if [[ "$alarm_output_confirmed" != "true" ]]; then
   exit 1
 fi
 echo "Verified active '$ALARM_NOTIFICATION_TITLE' notification record from $APP_ID."
+sleep 3
+start_count="$("${ADB[@]}" logcat -d -v brief -s "${HANDLER_TAG}:D" |
+  grep -Ec "${HANDLER_TAG}\([[:space:]]*${new_pid}\): .*startAlarm reason=SystemLowBattery result=Started" || true)"
+if [[ "$start_count" != 1 ]]; then
+  echo "Expected exactly one real alarm start from PID $new_pid; found $start_count." >&2
+  exit 1
+fi
 
 cleanup_needed=true
-echo "PASS: normal app PID death, sticky service restart, receiver registration, low-battery response, and matching active alarm notification verified on $ANDROID_SERIAL without reopening MainActivity."
+echo "PASS: $mode, new PID registered the receiver and started exactly one real alarm with a notification."

@@ -22,9 +22,15 @@ capture_logcat() {
 trap capture_logcat EXIT
 
 if [[ "${FULL_E2E:-false}" == "true" ]]; then
+  status=0
   ./gradlew --no-daemon :app:connectedDebugAndroidTest \
-    -Pandroid.testInstrumentationRunnerArguments.notClass=com.example.batteryalarm.ProcessDeathRecoveryE2eTest
-  bash .github/scripts/run-process-death-e2e.sh
+    -Pandroid.testInstrumentationRunnerArguments.notClass=com.example.batteryalarm.ProcessDeathRecoveryE2eTest || status=1
+  for mode in after-restart during-gap plugged-during-gap acknowledged reboot; do
+    echo "Running host recovery case: $mode"
+    RUNNER_TEMP="${RUNNER_TEMP:-/tmp}/battery-alarm-$mode" \
+      bash .github/scripts/run-process-death-e2e.sh "$mode" || status=1
+  done
+  exit "$status"
 else
   # Fast PR smoke also covers low/charging callback ordering with a controlled dispatcher.
   ./gradlew --no-daemon :app:connectedDebugAndroidTest \

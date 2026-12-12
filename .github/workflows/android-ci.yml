@@ -110,3 +110,4 @@ jobs:
             app/build/outputs/androidTest-results/connected/
             ${{ runner.temp }}/emulator-logcat*.txt
             ${{ runner.temp }}/process-death-*.txt
+            ${{ runner.temp }}/battery-alarm-*/process-death-*.txt
