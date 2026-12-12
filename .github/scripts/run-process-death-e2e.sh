@@ -362,8 +362,19 @@ else
   "${ADB[@]}" shell dumpsys battery set status 3
   "${ADB[@]}" shell dumpsys battery set level 20
   sleep 0.5
+  # A post-reboot unplug reconciliation can observe the simulated transition
+  # before the live LOW broadcast. Reject an alarm before the transition.
+  low_trigger="ACTION_BATTERY_LOW received"
+  if [[ "$mode" == reboot ]]; then
+    before_low="$("${ADB[@]}" logcat -d -v brief -s "${HANDLER_TAG}:D")"
+    if grep -Eq "${HANDLER_TAG}\\([[:space:]]*${new_pid}\\): .*startAlarm reason=SystemLowBattery result=Started" <<<"$before_low"; then
+      echo "A real alarm started before simulating low battery after reboot." >&2
+      exit 1
+    fi
+    low_trigger="(ACTION_BATTERY_LOW received|Delivering a low-battery episode from the current snapshot)"
+  fi
   "${ADB[@]}" shell dumpsys battery set level 5
-  await_log_for_pid "$MONITOR_TAG" "ACTION_BATTERY_LOW received"
+  await_log_for_pid "$MONITOR_TAG" "$low_trigger"
 fi
 await_log_for_pid "$HANDLER_TAG" "startAlarm reason=SystemLowBattery result=Started"
 
