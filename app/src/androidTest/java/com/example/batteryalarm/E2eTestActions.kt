@@ -315,11 +315,6 @@ class E2eTestActions(
         wakeAndUnlock()
     }
 
-    fun killAppProcess() {
-        // Only for scenarios that intentionally end the instrumentation process.
-        runShell("am kill $PACKAGE_NAME")
-    }
-
     fun waitForMonitoringService() {
         DeviceTestHelpers.waitUntilBatteryMonitoringServiceIsRunning(
             packageName = PACKAGE_NAME,

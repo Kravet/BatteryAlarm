@@ -11,13 +11,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * E2E for alarm monitoring persistence across reboot and process death.
+ * E2E for alarm monitoring persistence across reboot. Process-death recovery is
+ * driven separately by .github/scripts/run-process-death-e2e.sh so the host can
+ * kill the app PID without also killing its in-process instrumentation runner.
  *
  * ```
  * | alarm   | event                         | battery low | alarm UI active |
  * |---------|-------------------------------|-------------|-----------------|
  * | enabled | device reboot                 | yes         | yes             |
- * | enabled | process + monitoring FS killed| yes         | yes             |
  * ```
  */
 @RunWith(AndroidJUnit4::class)
@@ -62,26 +63,6 @@ class AlarmPersistenceE2eTest {
         rebootDeviceAndWaitForBootComplete()
 
         triggerBatteryLowWithoutOpeningApp()
-
-        actions.assertMonitoringServiceRunning()
-        actions.wakeAndUnlock()
-        actions.assertAlarmIsActive()
-    }
-
-    @Test
-    fun enabled_after_process_kill_monitoring_restarts_and_reacts_to_battery_low() {
-        actions.launchApp()
-        actions.enableBatteryAlarm()
-        E2eAlarmLog.awaitMonitoringStarted(actions::runShell)
-        actions.assertMonitoringServiceRunning()
-
-        actions.backgroundApp()
-        actions.killAppProcess()
-        actions.waitForMonitoringServiceRestart()
-
-        triggerBatteryLowWithoutOpeningApp()
-        E2eAlarmLog.awaitBatteryLowHandled(actions::runShell)
-        E2eAlarmLog.awaitSystemAlarmStarted(actions::runShell)
 
         actions.assertMonitoringServiceRunning()
         actions.wakeAndUnlock()

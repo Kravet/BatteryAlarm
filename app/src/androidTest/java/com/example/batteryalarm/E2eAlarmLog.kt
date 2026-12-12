@@ -61,6 +61,24 @@ object E2eAlarmLog {
         )
     }
 
+    fun awaitPowerConnectedReceived(runShell: (String) -> String) {
+        awaitLog(
+            runShell = runShell,
+            tag = MONITORING_TAG,
+            contains = "ACTION_POWER_CONNECTED received",
+            description = "monitoring service did not receive ACTION_POWER_CONNECTED",
+        )
+    }
+
+    fun awaitPowerConnectedStopCompleted(runShell: (String) -> String) {
+        awaitLog(
+            runShell = runShell,
+            tag = HANDLER_TAG,
+            contains = "stopAlarm reason=PowerConnected result=Stopped",
+            description = "alarm did not stop after power was connected",
+        )
+    }
+
     private data class LogExpectation(
         val description: String,
         val filter: String,

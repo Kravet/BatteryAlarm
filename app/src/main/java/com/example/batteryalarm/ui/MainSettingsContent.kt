@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.example.batteryalarm.R
+import com.example.batteryalarm.domain.MonitoringStatus
 import com.example.batteryalarm.ui.theme.BatteryAlarmTheme
 import com.example.batteryalarm.ui.theme.BatteryAlarmThemeTokens
 
@@ -126,6 +127,7 @@ fun MainSettingsHeroContent(
         HeaderSection()
         ProtectionToggleCard(
             isEnabled = uiState.isEnabled,
+            monitoringStatus = uiState.monitoringStatus,
             contentDescription = toggleContentDescription,
             onClick = onAlarmToggleClick,
         )
@@ -249,6 +251,7 @@ private fun HeaderSection() {
 @Composable
 private fun ProtectionToggleCard(
     isEnabled: Boolean,
+    monitoringStatus: MonitoringStatus,
     contentDescription: String,
     onClick: () -> Unit,
 ) {
@@ -353,7 +356,17 @@ private fun ProtectionToggleCard(
                     )
                     Text(
                         text = stringResource(
-                            if (enabled) R.string.alarm_is_active else R.string.protection_off_subtitle,
+                            if (!enabled) {
+                                R.string.protection_off_subtitle
+                            } else {
+                                when (monitoringStatus) {
+                                    MonitoringStatus.Active -> R.string.alarm_is_active
+                                    MonitoringStatus.Checking -> R.string.monitoring_status_checking
+                                    MonitoringStatus.Disabled -> R.string.monitoring_status_inactive
+                                    MonitoringStatus.Starting -> R.string.monitoring_status_starting
+                                    MonitoringStatus.Deferred -> R.string.monitoring_status_deferred
+                                }
+                            },
                         ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

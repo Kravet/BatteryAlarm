@@ -10,25 +10,33 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import com.example.batteryalarm.analytics.AppAnalytics
+import com.example.batteryalarm.analytics.AppErrorReporter
+import com.example.batteryalarm.analytics.recordSafely as recordErrorSafely
+import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmSoundPlayer
 import com.example.batteryalarm.domain.AlarmSoundSession
 import com.example.batteryalarm.domain.AlarmSoundSessionPlayback
+import com.example.batteryalarm.domain.AlarmStartReason
 
 class AndroidAlarmSoundPlayer(
     private val context: Context,
     private val session: AlarmSoundSession,
+    private val analytics: AppAnalytics,
+    private val errorReporter: AppErrorReporter,
 ) : AlarmSoundPlayer {
     private val lock = Any()
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private var mediaPlayer: MediaPlayer? = null
     private var audioFocusRequest: AudioFocusRequest? = null
 
-    override fun startLooping() {
+    override fun startLooping(reason: AlarmStartReason) {
         synchronized(lock) {
             stopLocked()
             val alarmUri = defaultAlarmUri()
             if (alarmUri == null) {
                 Log.w(TAG, "No default alarm sound available")
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_UNAVAILABLE) }
                 return
             }
 
@@ -40,6 +48,7 @@ class AndroidAlarmSoundPlayer(
                 player.isLooping = true
                 player.setOnErrorListener { _, what, extra ->
                     Log.e(TAG, "MediaPlayer error what=$what extra=$extra")
+                    analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_ERROR) }
                     stopLocked()
                     true
                 }
@@ -48,11 +57,18 @@ class AndroidAlarmSoundPlayer(
                 session.start(
                     MediaPlayerPlayback(
                         player = player,
+                        onStarted = {
+                            analytics.recordSafely {
+                                logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_PLAYBACK_REQUESTED)
+                            }
+                        },
                     ),
                 )
                 Log.d(TAG, "Started looping alarm sound uri=$alarmUri")
             } catch (exception: Exception) {
                 Log.e(TAG, "Failed to start alarm sound", exception)
+                analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_SOUND, STATUS_ERROR) }
+                errorReporter.recordErrorSafely("alarm_sound_start", exception)
                 player.release()
                 abandonAudioFocus()
             }
@@ -114,10 +130,12 @@ class AndroidAlarmSoundPlayer(
 
     private class MediaPlayerPlayback(
         private val player: MediaPlayer,
+        private val onStarted: () -> Unit,
     ) : AlarmSoundSessionPlayback {
         override fun beginLoopingFromSilence() {
             player.setVolume(0f, 0f)
             player.start()
+            onStarted()
         }
 
         override fun setVolume(volume: Float) {
@@ -136,5 +154,14 @@ class AndroidAlarmSoundPlayer(
 
     companion object {
         private const val TAG = "AndroidAlarmSoundPlayer"
+        private const val OUTPUT_SOUND = "sound"
+        private const val STATUS_UNAVAILABLE = "unavailable"
+        private const val STATUS_PLAYBACK_REQUESTED = "playback_requested"
+        private const val STATUS_ERROR = "error"
     }
+}
+
+private fun AlarmStartReason.analyticsValue(): String = when (this) {
+    AlarmStartReason.SystemLowBattery -> "system_low_battery"
+    AlarmStartReason.TestAlarmFlow -> "test"
 }

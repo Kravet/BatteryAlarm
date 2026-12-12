@@ -1,6 +1,7 @@
 package com.example.batteryalarm.ui
 
 import com.example.batteryalarm.alarm.BatteryLowAlarmHandler
+import com.example.batteryalarm.FakeAlarmSettingsCoordinator
 import com.example.batteryalarm.analytics.FakeAppAnalytics
 import com.example.batteryalarm.domain.AlarmController
 import com.example.batteryalarm.domain.AlarmStartReason
@@ -70,6 +71,7 @@ class MainViewModelTest {
         return MainViewModel(
             alarm = AlarmFeature(
                 settingsRepository = alarmSettingsRepository,
+                alarmSettingsCoordinator = FakeAlarmSettingsCoordinator(),
                 batteryLowAlarmHandler = handler,
                 alarmController = alarmController,
                 analytics = analytics,

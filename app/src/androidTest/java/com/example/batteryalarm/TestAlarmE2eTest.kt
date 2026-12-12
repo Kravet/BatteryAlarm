@@ -50,6 +50,25 @@ class TestAlarmE2eTest {
     }
 
     @Test
+    fun powerConnected_whileAlarmScreenIsVisible_finishesTheScreen() {
+        actions.resetBatteryState()
+        actions.launchApp()
+        actions.enableBatteryAlarm()
+        E2eAlarmLog.awaitMonitoringStarted(actions::runShell)
+
+        actions.runShell("logcat -c")
+        actions.tapTestAlarmButton()
+        E2eAlarmLog.awaitTestAlarmStarted(actions::runShell)
+        actions.launchAppExpectingAlarmScreen()
+
+        actions.runShell("dumpsys battery set ac 1")
+        E2eAlarmLog.awaitPowerConnectedReceived(actions::runShell)
+        E2eAlarmLog.awaitPowerConnectedStopCompleted(actions::runShell)
+
+        actions.assertAlarmUiNotVisible()
+    }
+
+    @Test
     fun opening_app_while_test_alarm_active_shows_alarm_screen_and_stop_exits_app() {
         startTestAlarmAndBackgroundApp()
 

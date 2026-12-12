@@ -23,11 +23,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import com.example.batteryalarm.R
 import com.example.batteryalarm.ui.theme.BatteryAlarmTheme
+import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject
+    lateinit var alarmSettingsCoordinator: AlarmSettingsCoordinator
+
+    override fun onResume() {
+        super.onResume()
+        alarmSettingsCoordinator.retryDeferredStart()
+    }
+
     private val viewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -9,5 +9,12 @@ package com.example.batteryalarm.domain
  * stops and any active subscription is torn down.
  */
 interface BatteryLowMonitoring {
-    fun setEnabled(enabled: Boolean)
+    /**
+     * Returns false when Android defers the start until a foreground opportunity.
+     * [attemptId] is required for a start and is echoed in its lifecycle callback.
+     */
+    fun setEnabled(enabled: Boolean, attemptId: String?): Boolean
+
+    /** Confirms the saved setting without starting an already-running sticky service again. */
+    fun onStickyMonitoringReconciled()
 }

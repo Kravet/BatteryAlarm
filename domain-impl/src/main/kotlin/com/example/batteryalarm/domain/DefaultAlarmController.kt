@@ -34,8 +34,8 @@ internal class DefaultAlarmController(
 
             val newState = AlarmState.Active(startReason = reason)
             try {
-                soundPlayer.startLooping()
-                vibrator.startLooping()
+                soundPlayer.startLooping(reason)
+                vibrator.startLooping(reason)
                 notifier.showAlarmStarted(reason)
                 currentState = newState
                 AlarmStartResult.Started(newState)

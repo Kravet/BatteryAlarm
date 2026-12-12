@@ -38,7 +38,9 @@ class DefaultAlarmControllerTest {
         assertEquals(AlarmStartResult.Started(expectedState), result)
         assertEquals(expectedState, controller.state)
         assertEquals(1, soundPlayer.startLoopingCount)
+        assertEquals(listOf(AlarmStartReason.SystemLowBattery), soundPlayer.startedReasons)
         assertEquals(1, vibrator.startLoopingCount)
+        assertEquals(listOf(AlarmStartReason.SystemLowBattery), vibrator.startedReasons)
         assertEquals(listOf(AlarmStartReason.SystemLowBattery), notifier.startedReasons)
     }
 
@@ -81,7 +83,9 @@ class DefaultAlarmControllerTest {
         assertEquals(AlarmStartResult.Started(expectedState), result)
         assertEquals(expectedState, controller.state)
         assertEquals(1, soundPlayer.startLoopingCount)
+        assertEquals(listOf(AlarmStartReason.TestAlarmFlow), soundPlayer.startedReasons)
         assertEquals(1, vibrator.startLoopingCount)
+        assertEquals(listOf(AlarmStartReason.TestAlarmFlow), vibrator.startedReasons)
         assertEquals(listOf(AlarmStartReason.TestAlarmFlow), notifier.startedReasons)
     }
 
@@ -246,7 +250,7 @@ class DefaultAlarmControllerTest {
     @Test
     fun `when sound stop fails then remaining outputs are stopped and state is idle`() = runTest {
         val sound = object : AlarmSoundPlayer {
-            override fun startLooping() = Unit
+            override fun startLooping(reason: AlarmStartReason) = Unit
             override fun stop() {
                 throw IllegalStateException("sound cleanup failed")
             }
@@ -278,7 +282,7 @@ class DefaultAlarmControllerTest {
         val releaseOutput = CountDownLatch(1)
         val soundStarts = AtomicInteger(0)
         val sound = object : AlarmSoundPlayer {
-            override fun startLooping() {
+            override fun startLooping(reason: AlarmStartReason) {
                 soundStarts.incrementAndGet()
                 firstOutputStarted.countDown()
                 check(releaseOutput.await(5, TimeUnit.SECONDS)) { "Timed out waiting for startup" }
@@ -341,13 +345,15 @@ private class FakeAlarmSettingsRepository(
 }
 
 private class FakeAlarmSoundPlayer : AlarmSoundPlayer {
+    val startedReasons = mutableListOf<AlarmStartReason>()
     var startLoopingCount = 0
         private set
     var stopCount = 0
         private set
 
-    override fun startLooping() {
+    override fun startLooping(reason: AlarmStartReason) {
         startLoopingCount += 1
+        startedReasons += reason
     }
 
     override fun stop() {
@@ -356,13 +362,15 @@ private class FakeAlarmSoundPlayer : AlarmSoundPlayer {
 }
 
 private class FakeAlarmVibrator : AlarmVibrator {
+    val startedReasons = mutableListOf<AlarmStartReason>()
     var startLoopingCount = 0
         private set
     var stopCount = 0
         private set
 
-    override fun startLooping() {
+    override fun startLooping(reason: AlarmStartReason) {
         startLoopingCount += 1
+        startedReasons += reason
     }
 
     override fun stop() {

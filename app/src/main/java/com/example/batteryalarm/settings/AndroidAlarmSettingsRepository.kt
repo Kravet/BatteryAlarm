@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.batteryalarm.alarm.BatteryLowRecoveryCheckpoint
 import com.example.batteryalarm.domain.AlarmSettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -28,6 +29,9 @@ class AndroidAlarmSettingsRepository(
 
     override suspend fun setAlarmEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
+            if (enabled != (preferences[KEY_ALARM_ENABLED] ?: false)) {
+                BatteryLowRecoveryCheckpoint.get(appContext).disarm()
+            }
             preferences[KEY_ALARM_ENABLED] = enabled
         }
     }
@@ -35,6 +39,8 @@ class AndroidAlarmSettingsRepository(
     override suspend fun toggleAlarmEnabled() {
         dataStore.edit { preferences ->
             val current = preferences[KEY_ALARM_ENABLED] ?: false
+            // Invalidate before changing session, even if the process dies before collection.
+            BatteryLowRecoveryCheckpoint.get(appContext).disarm()
             preferences[KEY_ALARM_ENABLED] = !current
         }
     }

@@ -2,9 +2,12 @@ package com.example.batteryalarm.ui.feature
 
 import com.example.batteryalarm.alarm.BatteryLowAlarmHandler
 import com.example.batteryalarm.analytics.AppAnalytics
+import com.example.batteryalarm.analytics.recordSafely
 import com.example.batteryalarm.domain.AlarmController
+import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import com.example.batteryalarm.domain.AlarmSettingsRepository
 import com.example.batteryalarm.domain.AlarmState
+import com.example.batteryalarm.domain.MonitoringStatus
 import com.example.batteryalarm.ui.MainSideEffect
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -26,6 +29,7 @@ import kotlinx.coroutines.launch
  */
 class AlarmFeature @Inject constructor(
     private val settingsRepository: AlarmSettingsRepository,
+    private val alarmSettingsCoordinator: AlarmSettingsCoordinator,
     private val batteryLowAlarmHandler: BatteryLowAlarmHandler,
     private val alarmController: AlarmController,
     private val analytics: AppAnalytics,
@@ -44,6 +48,11 @@ class AlarmFeature @Inject constructor(
                     _state.update { it.copy(isEnabled = enabled) }
                 }
         }
+        scope.launch {
+            alarmSettingsCoordinator.monitoringStatus.collect { status ->
+                _state.update { it.copy(monitoringStatus = status) }
+            }
+        }
     }
 
     fun isAlarmActive(): Boolean = alarmController.state is AlarmState.Active
@@ -52,7 +61,7 @@ class AlarmFeature @Inject constructor(
         scope.launch {
             try {
                 settingsRepository.toggleAlarmEnabled()
-                analytics.logAlarmToggled(enabled = settingsRepository.isAlarmEnabled())
+                analytics.recordSafely { logAlarmToggled(enabled = settingsRepository.isAlarmEnabled()) }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
@@ -62,13 +71,13 @@ class AlarmFeature @Inject constructor(
     }
 
     fun onNotificationPermissionDenied() {
-        analytics.logNotificationPermissionDenied()
+        analytics.recordSafely { logNotificationPermissionDenied() }
     }
 
     fun startTestAlarm(scope: CoroutineScope) {
         if (_state.value.isTestAlarmPending) return
 
-        analytics.logTestAlarmStarted()
+        analytics.recordSafely { logTestAlarmStarted() }
         _state.update {
             it.copy(
                 isTestAlarmPending = true,
@@ -90,7 +99,7 @@ class AlarmFeature @Inject constructor(
                 }
             },
             onFailed = {
-                analytics.logTestAlarmFailed()
+                analytics.recordSafely { logTestAlarmFailed() }
                 _state.update {
                     it.copy(isTestAlarmPending = false, testAlarmSecondsRemaining = null)
                 }
@@ -104,6 +113,7 @@ class AlarmFeature @Inject constructor(
 
 data class AlarmFeatureState(
     val isEnabled: Boolean = false,
+    val monitoringStatus: MonitoringStatus = MonitoringStatus.Checking,
     val isTestAlarmPending: Boolean = false,
     val testAlarmSecondsRemaining: Int? = null,
 )
