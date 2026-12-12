@@ -1,19 +1,48 @@
 package com.example.batteryalarm.domain
 
 import java.util.UUID
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultAlarmSettingsCoordinatorTest {
+    @Test
+    fun `transient settings read failure recovers monitoring in the same process`() = runTest {
+        var reads = 0
+        val saved = CoordinatorFakeAlarmSettingsRepository(enabled = true)
+        val repository = object : AlarmSettingsRepository by saved {
+            override val alarmEnabled = flow {
+                if (++reads == 1) throw IOException("temporary settings read failure")
+                emit(true)
+            }
+        }
+        val monitoring = FakeBatteryLowMonitoring()
+        val coordinator = DefaultAlarmSettingsCoordinator(
+            repository, monitoring, FakeAlarmController(),
+            CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        coordinator.start()
+        assertEquals(1, reads)
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(2, reads)
+        monitoring.latestService(coordinator).promoted(true)
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+    }
+
     @Test
     fun `monitoring status follows service lifecycle independently of saved setting`() = runTest {
         val repository = CoordinatorFakeAlarmSettingsRepository(enabled = true)

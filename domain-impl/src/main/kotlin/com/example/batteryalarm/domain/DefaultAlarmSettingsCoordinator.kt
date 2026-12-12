@@ -1,13 +1,16 @@
 package com.example.batteryalarm.domain
 
 import java.util.UUID
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 
 internal class DefaultAlarmSettingsCoordinator(
@@ -38,15 +41,27 @@ internal class DefaultAlarmSettingsCoordinator(
         scope.launch {
             alarmSettingsRepository.alarmEnabled
                 .distinctUntilChanged()
+                .retryWhen { exception, attempt ->
+                    if (exception !is IOException || attempt > 0) return@retryWhen false
+                    delay(1_000L)
+                    true
+                }
                 .catch { exception ->
                     if (exception is CancellationException) {
                         throw exception
                     }
+                    onSettingsReadFailed()
                 }
                 .collect { enabled ->
                     syncAlarmSetting(enabled)
                 }
         }
+    }
+
+    @Synchronized
+    private fun onSettingsReadFailed() {
+        started = false
+        if (activeServiceId == null) _monitoringStatus.value = MonitoringStatus.Deferred
     }
 
     @Synchronized
@@ -117,6 +132,10 @@ internal class DefaultAlarmSettingsCoordinator(
 
     @Synchronized
     override fun retryDeferredStart() {
+        if (!started) {
+            start()
+            return
+        }
         if (!monitoringRequested) return
 
         if (pendingAttemptId != null) {
