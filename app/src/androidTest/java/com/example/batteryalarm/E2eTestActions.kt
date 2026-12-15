@@ -408,13 +408,13 @@ class E2eTestActions(
         device.pressBack()
     }
 
-    fun dismissAlarmUiIfVisible() {
+    fun dismissAlarmUiIfVisible(openShade: () -> Unit = { device.openNotification() }) {
         if (holdTextIfVisible(STOP_LABEL, 1_000L, HOLD_TO_STOP_DURATION_MS)) {
             device.wait(Until.gone(By.text(ALARM_SCREEN_TITLE)), TIMEOUT_MS)
             return
         }
 
-        device.openNotification()
+        openShade()
         clickTextIfVisible(DISMISS_LABEL, 1_000L)
         device.pressBack()
         device.wait(Until.gone(By.text(ALARM_SCREEN_TITLE)), TIMEOUT_MS)
