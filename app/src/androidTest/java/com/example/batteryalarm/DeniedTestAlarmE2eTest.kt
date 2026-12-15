@@ -1,6 +1,7 @@
 package com.example.batteryalarm
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.IntentFilter
@@ -50,12 +51,16 @@ class DeniedTestAlarmE2eTest {
         assertEquals(0, plugged())
         assertFalse("Expected silence before the test", isPlaying())
         actions.tapTestAlarmButton()
+    }
+
+    private fun assertTestPlaying() {
         await("Test never started Android alarm audio") { isPlaying() }
         actions.assertMonitoringServiceNotRunning()
         assertFalse(notifications.activeNotifications.any { it.id == AndroidAlarmNotifier.ALARM_NOTIFICATION_ID })
     }
 
     @Test fun chargerStopsBackgroundTestWithoutReopeningApp() {
+        assertTestPlaying()
         actions.backgroundApp()
         actions.assertAppNotInForeground()
         assertTrue("Test no longer playing before charger connection", isPlaying())
@@ -67,6 +72,31 @@ class DeniedTestAlarmE2eTest {
     }
 
     @Test fun foregroundStopIsAccessibleWhileNotificationsAreDenied() {
+        assertTestPlaying()
+        assertStopWorks()
+    }
+
+    @Test fun newTaskDuringCountdownShowsStopWhenPlaybackStarts() {
+        // launchApp uses CLEAR_TASK; the replacement Activity has a new ViewModel.
+        actions.launchApp()
+        assertFalse("Expected the replacement screen before playback began", isPlaying())
+        assertTestPlaying()
+        assertStopWorks()
+    }
+
+    @Test fun returnToSameTaskAfterPlaybackStartsShowsStop() {
+        val task = context.getSystemService(ActivityManager::class.java).appTasks.single()
+        actions.backgroundApp()
+        actions.assertAppNotInForeground()
+        assertFalse("Expected to leave before playback began", isPlaying())
+        assertTestPlaying()
+        actions.assertAppNotInForeground()
+        // Bring the existing task back without launching a new intent or clearing it.
+        task.moveToFront()
+        assertStopWorks()
+    }
+
+    private fun assertStopWorks() {
         assertTrue(
             "Test alarm is playing but no Stop control is available in the foreground",
             device.wait(Until.hasObject(By.text(E2eTestConstants.STOP_LABEL)), 5_000L),

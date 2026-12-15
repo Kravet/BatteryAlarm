@@ -33,7 +33,11 @@ if [[ "$prior" == true ]]; then "${adb_target[@]}" shell pm revoke "$app" "$perm
 [[ "$(permission_state)" == false ]] || { echo "Notifications still allowed." >&2; exit 2; }
 
 status=0
-for method in chargerStopsBackgroundTestWithoutReopeningApp foregroundStopIsAccessibleWhileNotificationsAreDenied; do
+for method in \
+  chargerStopsBackgroundTestWithoutReopeningApp \
+  foregroundStopIsAccessibleWhileNotificationsAreDenied \
+  newTaskDuringCountdownShowsStopWhenPlaybackStarts \
+  returnToSameTaskAfterPlaybackStartsShowsStop; do
   echo "Running $method"
   result="$("${adb_target[@]}" shell am instrument -w -e class "${test_class}#${method}" -e deniedAlarmHarness true "$runner")"
   printf '%s\n' "$result"
