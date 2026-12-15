@@ -29,7 +29,7 @@ class MainViewModel @Inject constructor(
         privacy.state,
     ) { alarmState, updateState, privacyState ->
         MainUiState.from(
-            alarmEnabled = alarmState.isEnabled,
+            alarmEnabled = alarmState.protectionEnabled,
             monitoringStatus = alarmState.monitoringStatus,
             isTestAlarmPending = alarmState.isTestAlarmPending,
             testAlarmSecondsRemaining = alarmState.testAlarmSecondsRemaining,
@@ -42,7 +42,7 @@ class MainViewModel @Inject constructor(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
-        initialValue = MainUiState.from(alarmEnabled = false, isTestAlarmPending = false),
+        initialValue = MainUiState.from(alarmEnabled = null, isTestAlarmPending = false),
     )
 
     val sideEffects: SharedFlow<MainSideEffect> = alarm.sideEffects
@@ -55,7 +55,9 @@ class MainViewModel @Inject constructor(
 
     fun isAlarmActive(): Boolean = alarm.isAlarmActive()
 
-    fun onAlarmToggleClick() = alarm.toggle(viewModelScope)
+    fun onAlarmToggleClick(expectedEnabled: Boolean? = uiState.value.run {
+        isEnabled.takeIf { isProtectionSettingKnown }
+    }) = alarm.toggle(viewModelScope, expectedEnabled)
     fun onNotificationPermissionDenied() = alarm.onNotificationPermissionDenied()
     fun onTestAlarmClick() = alarm.startTestAlarm(viewModelScope)
 

@@ -31,8 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toCollection
 import kotlinx.coroutines.flow.toList
@@ -65,7 +64,8 @@ class MainViewModelTest {
 
     private fun TestScope.createViewModel(
         alarmSettingsRepository: AlarmSettingsRepository = FakeAlarmSettingsRepository(enabled = false),
-        settingsCoordinator: AlarmSettingsCoordinator = FakeAlarmSettingsCoordinator(),
+        settingsCoordinator: AlarmSettingsCoordinator =
+            FakeAlarmSettingsCoordinator(alarmSettingsRepository.alarmEnabled, backgroundScope),
         alarmController: FakeAlarmController = FakeAlarmController(),
         checkForAppUpdate: AppUpdateChecker = disabledUpdateChecker(),
         updateCheckAttemptStore: UpdateCheckAttemptStore = InMemoryUpdateCheckAttemptStore(),
@@ -229,6 +229,40 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `failed refresh invalidates stale Disable without stopping an active service`() = runTest {
+        val repository = RecoveringSettingsRepository().apply { canRead = true }
+        val controller = FakeAlarmController()
+        val monitor = RecordingMonitoring()
+        val coordinator = DomainBindingsModule.provideAlarmSettingsCoordinator(
+            repository, monitor, controller, backgroundScope,
+        )
+        coordinator.start()
+        val viewModel = createViewModel(alarmSettingsRepository = repository, settingsCoordinator = coordinator)
+        runCurrent()
+        coordinator.onMonitoringPromotionResult(
+            requireNotNull(monitor.attemptId), serviceId = "service", promoted = true,
+        )
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isEnabled)
+
+        repository.canRead = false
+        runCurrent()
+        assertEquals(MonitoringStatus.Active, coordinator.monitoringStatus.value)
+        assertFalse(viewModel.uiState.value.isProtectionSettingKnown)
+        viewModel.onAlarmToggleClick(expectedEnabled = true)
+        runCurrent()
+        assertTrue(repository.writes.isEmpty())
+        assertTrue(controller.stoppedReasons.isEmpty())
+
+        repository.canRead = true
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isProtectionSettingKnown)
+        assertTrue(viewModel.uiState.value.isEnabled)
+        assertEquals(MonitoringStatus.Active, viewModel.uiState.value.monitoringStatus)
+    }
+
+    @Test
     fun `initial state uses stored alarm enabled flag`() = runTest {
         val viewModel = createViewModel(
             alarmSettingsRepository = FakeAlarmSettingsRepository(enabled = true),
@@ -354,13 +388,29 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `late Enable action does not disable already enabled protection`() = runTest {
+        val repository = FakeAlarmSettingsRepository(enabled = true)
+        val analytics = FakeAppAnalytics()
+        val viewModel = createViewModel(alarmSettingsRepository = repository, analytics = analytics)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isEnabled)
+
+        viewModel.onAlarmToggleClick(expectedEnabled = false)
+        advanceUntilIdle()
+
+        assertTrue(repository.isAlarmEnabled())
+        assertTrue(analytics.alarmToggled.isEmpty())
+    }
+
+    @Test
     fun `when alarm is disabled, then toggle stores enabled flag and updates state`() = runTest {
         val repository = FakeAlarmSettingsRepository(enabled = false)
         val viewModel = createViewModel(alarmSettingsRepository = repository)
 
         advanceUntilIdle()
         viewModel.onAlarmToggleClick()
-        advanceUntilIdle()
+        // The coordinator owns a background subscription; drain it at current virtual time.
+        runCurrent()
 
         assertTrue(repository.isAlarmEnabled())
         assertTrue(viewModel.uiState.value.isEnabled)
@@ -373,7 +423,8 @@ class MainViewModelTest {
 
         advanceUntilIdle()
         viewModel.onAlarmToggleClick()
-        advanceUntilIdle()
+        // The coordinator owns a background subscription; drain it at current virtual time.
+        runCurrent()
 
         assertFalse(repository.isAlarmEnabled())
         assertFalse(viewModel.uiState.value.isEnabled)
@@ -702,16 +753,19 @@ private class FakeAlarmSettingsRepository(
 
 private class RecoveringSettingsRepository : AlarmSettingsRepository {
     private val persisted = MutableStateFlow(true)
-    var canRead = false
+    private val readable = MutableStateFlow(false)
+    var canRead: Boolean
+        get() = readable.value
+        set(value) { readable.value = value }
     var readFailures = 0
     val writes = mutableListOf<Boolean>()
 
-    override val alarmEnabled: Flow<Boolean> = flow {
-        if (!canRead) {
+    override val alarmEnabled: Flow<Boolean> = combine(persisted, readable) { enabled, readable ->
+        if (!readable) {
             readFailures++
             throw IOException("Injected settings read failure")
         }
-        emitAll(persisted)
+        enabled
     }
 
     // Writes are available even if this observer's read has failed.

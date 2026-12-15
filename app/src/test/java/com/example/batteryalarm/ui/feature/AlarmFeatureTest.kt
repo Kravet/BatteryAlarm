@@ -32,7 +32,7 @@ class AlarmFeatureTest {
         analytics: FakeAppAnalytics = FakeAppAnalytics(),
     ): AlarmFeature = AlarmFeature(
         settingsRepository = settings,
-        alarmSettingsCoordinator = FakeAlarmSettingsCoordinator(),
+        alarmSettingsCoordinator = FakeAlarmSettingsCoordinator(settings.alarmEnabled, backgroundScope),
         batteryLowAlarmHandler = BatteryLowAlarmHandler(controller, this),
         alarmController = controller,
         analytics = analytics,
@@ -42,7 +42,7 @@ class AlarmFeatureTest {
         val feature = feature(settings = FeatureAlarmSettingsRepository(enabled = true))
         feature.observe(backgroundScope)
         runCurrent()
-        assertTrue(feature.state.value.isEnabled)
+        assertEquals(true, feature.state.value.protectionEnabled)
     }
 
     @Test fun `toggle uses persisted result and records analytics`() = runTest {
@@ -55,7 +55,7 @@ class AlarmFeatureTest {
         feature.toggle(this)
         advanceUntilIdle()
 
-        assertFalse(feature.state.value.isEnabled)
+        assertEquals(false, feature.state.value.protectionEnabled)
         assertEquals(listOf(false), analytics.alarmToggled)
     }
 
@@ -73,7 +73,7 @@ class AlarmFeatureTest {
         feature.toggle(this)
         advanceUntilIdle()
 
-        assertFalse(feature.state.value.isEnabled)
+        assertEquals(false, feature.state.value.protectionEnabled)
         assertTrue(analytics.alarmToggled.isEmpty())
         assertEquals(listOf(MainSideEffect.ShowAlarmSettingsChangeFailed), effects)
     }
@@ -157,7 +157,7 @@ class AlarmFeatureTest {
         feature.toggle(this)
         runCurrent()
 
-        assertTrue(feature.state.value.isEnabled)
+        assertEquals(true, feature.state.value.protectionEnabled)
         assertTrue(feature.state.value.isTestAlarmPending)
         assertEquals(4, feature.state.value.testAlarmSecondsRemaining)
     }

@@ -21,6 +21,8 @@
     <string name="main_title">Battery Alarm</string>
     <string name="main_subtitle">Сигнал коли Android повідомляє про низький заряд.</string>
     <string name="protection_on">Захист увімкнено</string>
+    <string name="protection_status_unknown">Стан захисту невідомий</string>
+    <string name="protection_setting_unavailable">Не вдалося підтвердити збережене налаштування захисту.</string>
     <string name="protection_off">Захист вимкнено</string>
     <string name="alarm_is_active">Попередимо, коли заряд стане низьким</string>
     <string name="monitoring_status_checking">Перевіряємо стан моніторингу заряду…</string>

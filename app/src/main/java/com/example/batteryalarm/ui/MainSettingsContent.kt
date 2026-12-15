@@ -126,7 +126,7 @@ fun MainSettingsHeroContent(
     ) {
         HeaderSection()
         ProtectionToggleCard(
-            isEnabled = uiState.isEnabled,
+            isEnabled = uiState.isEnabled.takeIf { uiState.isProtectionSettingKnown },
             monitoringStatus = uiState.monitoringStatus,
             contentDescription = toggleContentDescription,
             onClick = onAlarmToggleClick,
@@ -250,7 +250,7 @@ private fun HeaderSection() {
 
 @Composable
 private fun ProtectionToggleCard(
-    isEnabled: Boolean,
+    isEnabled: Boolean?,
     monitoringStatus: MonitoringStatus,
     contentDescription: String,
     onClick: () -> Unit,
@@ -258,39 +258,39 @@ private fun ProtectionToggleCard(
     val brandColors = BatteryAlarmThemeTokens.colors
     val cardShape = RoundedCornerShape(16.dp)
     val cardBackground by animateColorAsState(
-        targetValue = if (isEnabled) {
-            brandColors.statusCardBackground
-        } else {
-            brandColors.protectionOffBackground
+        targetValue = when (isEnabled) {
+            true -> brandColors.statusCardBackground
+            false -> brandColors.protectionOffBackground
+            null -> MaterialTheme.colorScheme.surface
         },
         animationSpec = StatusCardColorAnimationSpec,
         label = "card_background",
     )
     val cardBorder by animateColorAsState(
-        targetValue = if (isEnabled) {
-            brandColors.statusCardBorder
-        } else {
-            brandColors.protectionOffBorder
+        targetValue = when (isEnabled) {
+            true -> brandColors.statusCardBorder
+            false -> brandColors.protectionOffBorder
+            null -> MaterialTheme.colorScheme.outlineVariant
         },
         animationSpec = StatusCardColorAnimationSpec,
         label = "card_border",
     )
     val shadowColor by animateColorAsState(
-        targetValue = if (isEnabled) {
-            brandColors.statusCardDropShadow
-        } else {
-            brandColors.protectionOffDropShadow
+        targetValue = when (isEnabled) {
+            true -> brandColors.statusCardDropShadow
+            false -> brandColors.protectionOffDropShadow
+            null -> Color.Transparent
         },
         animationSpec = StatusCardColorAnimationSpec,
         label = "card_shadow",
     )
     val shadowRadius by animateDpAsState(
-        targetValue = if (isEnabled) 4.dp else 6.dp,
+        targetValue = if (isEnabled == true) 4.dp else 6.dp,
         animationSpec = tween(durationMillis = CardTransitionDurationMillis, easing = FastOutSlowInEasing),
         label = "card_shadow_radius",
     )
     val shadowOffsetY by animateDpAsState(
-        targetValue = if (isEnabled) 1.dp else 2.dp,
+        targetValue = if (isEnabled == true) 1.dp else 2.dp,
         animationSpec = tween(durationMillis = CardTransitionDurationMillis, easing = FastOutSlowInEasing),
         label = "card_shadow_offset",
     )
@@ -305,7 +305,7 @@ private fun ProtectionToggleCard(
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {
                 this.contentDescription = contentDescription
-                this.role = Role.Switch
+                if (isEnabled != null) this.role = Role.Switch
             }
             .padding(vertical = 3.dp, horizontal = 1.dp)
             .dropShadow(
@@ -322,17 +322,19 @@ private fun ProtectionToggleCard(
                 shape = cardShape,
             )
             .clip(cardShape)
-            .clickable(onClick = onClick)
+            .then(if (isEnabled == null) Modifier else Modifier.clickable(onClick = onClick))
             .padding(12.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ProtectionShieldIcon(
-                isEnabled = isEnabled,
-                modifier = Modifier.size(64.dp),
-            )
+            if (isEnabled != null) {
+                ProtectionShieldIcon(
+                    isEnabled = isEnabled,
+                    modifier = Modifier.size(64.dp),
+                )
+            }
 
             AnimatedContent(
                 targetState = isEnabled,
@@ -348,7 +350,11 @@ private fun ProtectionToggleCard(
                 ) {
                     Text(
                         text = stringResource(
-                            if (enabled) R.string.protection_on else R.string.protection_off,
+                            when (enabled) {
+                                true -> R.string.protection_on
+                                false -> R.string.protection_off
+                                null -> R.string.protection_status_unknown
+                            },
                         ),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -356,10 +362,10 @@ private fun ProtectionToggleCard(
                     )
                     Text(
                         text = stringResource(
-                            if (!enabled) {
-                                R.string.protection_off_subtitle
-                            } else {
-                                when (monitoringStatus) {
+                            when (enabled) {
+                                false -> R.string.protection_off_subtitle
+                                null -> R.string.protection_setting_unavailable
+                                true -> when (monitoringStatus) {
                                     MonitoringStatus.Active -> R.string.alarm_is_active
                                     MonitoringStatus.Checking -> R.string.monitoring_status_checking
                                     MonitoringStatus.Disabled -> R.string.monitoring_status_inactive
@@ -376,19 +382,21 @@ private fun ProtectionToggleCard(
                 }
             }
 
-            Switch(
-                checked = isEnabled,
-                onCheckedChange = { onClick() },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = brandColors.onBrandGreenFill,
-                    checkedTrackColor = brandColors.brandGreenFill,
-                    checkedBorderColor = brandColors.brandGreenFill,
-                    uncheckedThumbColor = brandColors.onFilledAccent,
-                    uncheckedTrackColor = brandColors.protectionOffIconBackground,
-                    uncheckedBorderColor = brandColors.protectionOffBorder,
-                ),
-                modifier = Modifier.clearAndSetSemantics {},
-            )
+            if (isEnabled != null) {
+                Switch(
+                    checked = isEnabled,
+                    onCheckedChange = { onClick() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = brandColors.onBrandGreenFill,
+                        checkedTrackColor = brandColors.brandGreenFill,
+                        checkedBorderColor = brandColors.brandGreenFill,
+                        uncheckedThumbColor = brandColors.onFilledAccent,
+                        uncheckedTrackColor = brandColors.protectionOffIconBackground,
+                        uncheckedBorderColor = brandColors.protectionOffBorder,
+                    ),
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
         }
     }
 }

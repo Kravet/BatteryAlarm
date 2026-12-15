@@ -19,6 +19,9 @@ internal class DefaultAlarmSettingsCoordinator(
     private val alarmController: AlarmController,
     private val scope: CoroutineScope,
 ) : AlarmSettingsCoordinator {
+    private val _protectionEnabled = MutableStateFlow<Boolean?>(null)
+    override val protectionEnabled: StateFlow<Boolean?> = _protectionEnabled.asStateFlow()
+
     private val _monitoringStatus = MutableStateFlow(MonitoringStatus.Checking)
     override val monitoringStatus: StateFlow<MonitoringStatus> = _monitoringStatus.asStateFlow()
 
@@ -42,6 +45,8 @@ internal class DefaultAlarmSettingsCoordinator(
             alarmSettingsRepository.alarmEnabled
                 .distinctUntilChanged()
                 .retryWhen { exception, attempt ->
+                    if (exception is CancellationException) return@retryWhen false
+                    _protectionEnabled.value = null
                     if (exception !is IOException || attempt > 0) return@retryWhen false
                     delay(1_000L)
                     true
@@ -53,6 +58,7 @@ internal class DefaultAlarmSettingsCoordinator(
                     onSettingsReadFailed()
                 }
                 .collect { enabled ->
+                    _protectionEnabled.value = enabled
                     syncAlarmSetting(enabled)
                 }
         }
