@@ -3,7 +3,13 @@ package com.example.batteryalarm.ui
 import com.example.batteryalarm.alarm.BatteryLowAlarmHandler
 import com.example.batteryalarm.FakeAlarmSettingsCoordinator
 import com.example.batteryalarm.analytics.FakeAppAnalytics
+import com.example.batteryalarm.R
 import com.example.batteryalarm.domain.AlarmController
+import com.example.batteryalarm.di.DomainBindingsModule
+import com.example.batteryalarm.domain.AlarmSettingsCoordinator
+import com.example.batteryalarm.domain.BatteryLowMonitoring
+import com.example.batteryalarm.domain.MonitoringStatus
+import java.io.IOException
 import com.example.batteryalarm.domain.AlarmStartReason
 import com.example.batteryalarm.domain.AlarmStartResult
 import com.example.batteryalarm.domain.AlarmSettingsRepository
@@ -25,6 +31,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toCollection
 import kotlinx.coroutines.flow.toList
@@ -56,7 +64,8 @@ class MainViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private fun TestScope.createViewModel(
-        alarmSettingsRepository: FakeAlarmSettingsRepository = FakeAlarmSettingsRepository(enabled = false),
+        alarmSettingsRepository: AlarmSettingsRepository = FakeAlarmSettingsRepository(enabled = false),
+        settingsCoordinator: AlarmSettingsCoordinator = FakeAlarmSettingsCoordinator(),
         alarmController: FakeAlarmController = FakeAlarmController(),
         checkForAppUpdate: AppUpdateChecker = disabledUpdateChecker(),
         updateCheckAttemptStore: UpdateCheckAttemptStore = InMemoryUpdateCheckAttemptStore(),
@@ -71,7 +80,7 @@ class MainViewModelTest {
         return MainViewModel(
             alarm = AlarmFeature(
                 settingsRepository = alarmSettingsRepository,
-                alarmSettingsCoordinator = FakeAlarmSettingsCoordinator(),
+                alarmSettingsCoordinator = settingsCoordinator,
                 batteryLowAlarmHandler = handler,
                 alarmController = alarmController,
                 analytics = analytics,
@@ -160,6 +169,63 @@ class MainViewModelTest {
         assertEquals(3, viewModel.uiState.value.testAlarmSecondsRemaining)
         assertEquals("1.1.0", viewModel.uiState.value.pendingUpdate?.versionName)
         assertEquals(PrivacySheetMode.ONBOARDING, viewModel.uiState.value.privacySheetMode)
+    }
+
+    @Test
+    fun `read failure recovers ON and Active on the same screen before the next toggle`() = runTest {
+        val repository = RecoveringSettingsRepository()
+        val fakeMonitor = RecordingMonitoring()
+        val controller = FakeAlarmController()
+        val coordinator = DomainBindingsModule.provideAlarmSettingsCoordinator(
+            repository, fakeMonitor, controller, backgroundScope,
+        )
+        coordinator.start()
+        val viewModel = createViewModel(
+            alarmSettingsRepository = repository,
+            settingsCoordinator = coordinator,
+            alarmController = controller,
+        )
+        runCurrent()
+        assertTrue(repository.readFailures > 0)
+
+        repository.canRead = true
+        advanceTimeBy(1_000)
+        runCurrent()
+        coordinator.onMonitoringPromotionResult(
+            requireNotNull(fakeMonitor.attemptId), serviceId = "service", promoted = true,
+        )
+        runCurrent()
+
+        assertEquals(MonitoringStatus.Active, viewModel.uiState.value.monitoringStatus)
+        assertEquals(R.string.disable_battery_alarm, viewModel.uiState.value.toggleContentDescriptionRes)
+        assertTrue(viewModel.uiState.value.isEnabled)
+        assertTrue(repository.writes.isEmpty())
+
+        viewModel.onAlarmToggleClick()
+        runCurrent()
+        assertEquals(listOf(false), repository.writes)
+        assertEquals(MonitoringStatus.Disabled, viewModel.uiState.value.monitoringStatus)
+        assertFalse(viewModel.uiState.value.isEnabled)
+    }
+
+    @Test
+    fun `unread settings do not offer Enable or allow mutating persisted ON`() = runTest {
+        val repository = RecoveringSettingsRepository()
+        val coordinator = DomainBindingsModule.provideAlarmSettingsCoordinator(
+            repository, RecordingMonitoring(), FakeAlarmController(), backgroundScope,
+        )
+        coordinator.start()
+        val viewModel = createViewModel(alarmSettingsRepository = repository, settingsCoordinator = coordinator)
+        runCurrent()
+        assertTrue(repository.readFailures > 0)
+
+        // Exercise the state holder entry point too: disabled UI alone is insufficient.
+        viewModel.onAlarmToggleClick()
+        runCurrent()
+        assertEquals(emptyList<Boolean>(), repository.writes)
+        assertTrue(repository.isAlarmEnabled())
+        assertTrue(viewModel.uiState.value.toggleContentDescriptionRes != R.string.enable_battery_alarm)
+        assertTrue(viewModel.uiState.value.toggleContentDescriptionRes != R.string.disable_battery_alarm)
     }
 
     @Test
@@ -632,6 +698,38 @@ private class FakeAlarmSettingsRepository(
     override suspend fun toggleAlarmEnabled() {
         setAlarmEnabled(!isAlarmEnabled())
     }
+}
+
+private class RecoveringSettingsRepository : AlarmSettingsRepository {
+    private val persisted = MutableStateFlow(true)
+    var canRead = false
+    var readFailures = 0
+    val writes = mutableListOf<Boolean>()
+
+    override val alarmEnabled: Flow<Boolean> = flow {
+        if (!canRead) {
+            readFailures++
+            throw IOException("Injected settings read failure")
+        }
+        emitAll(persisted)
+    }
+
+    // Writes are available even if this observer's read has failed.
+    override suspend fun isAlarmEnabled() = persisted.value
+    override suspend fun setAlarmEnabled(enabled: Boolean) {
+        writes += enabled
+        persisted.value = enabled
+    }
+    override suspend fun toggleAlarmEnabled() = setAlarmEnabled(!persisted.value)
+}
+
+private class RecordingMonitoring : BatteryLowMonitoring {
+    var attemptId: String? = null
+    override fun setEnabled(enabled: Boolean, attemptId: String?): Boolean {
+        this.attemptId = attemptId
+        return true
+    }
+    override fun onStickyMonitoringReconciled() = Unit
 }
 
 private class FakeAlarmController(
