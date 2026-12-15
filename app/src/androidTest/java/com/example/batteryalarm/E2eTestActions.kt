@@ -415,8 +415,12 @@ class E2eTestActions(
         }
 
         openShade()
-        clickTextIfVisible(DISMISS_LABEL, 1_000L)
-        device.pressBack()
+        try {
+            clickTextIfVisible(DISMISS_LABEL, 1_000L)
+        } finally {
+            // Back would navigate away from the app if the shade never opened or already closed.
+            runShell("cmd statusbar collapse")
+        }
         device.wait(Until.gone(By.text(ALARM_SCREEN_TITLE)), TIMEOUT_MS)
     }
 
