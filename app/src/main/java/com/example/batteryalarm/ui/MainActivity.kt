@@ -14,14 +14,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.batteryalarm.R
+import com.example.batteryalarm.alarm.TestAlarmStopFallback
+import com.example.batteryalarm.alarm.setAlarmIdentity
 import com.example.batteryalarm.ui.theme.BatteryAlarmTheme
 import com.example.batteryalarm.domain.AlarmSettingsCoordinator
 import dagger.hilt.android.AndroidEntryPoint
@@ -32,6 +37,9 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     @Inject
     lateinit var alarmSettingsCoordinator: AlarmSettingsCoordinator
+
+    @Inject
+    lateinit var testAlarmStop: TestAlarmStopFallback
 
     override fun onResume() {
         super.onResume()
@@ -44,6 +52,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (redirectToAlarmIfActive()) {
             return
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                testAlarmStop.stopScreenRequests.collect { id ->
+                    startActivity(AlarmActivity.createAlarmIntent(this@MainActivity).setAlarmIdentity(id))
+                }
+            }
         }
         enableEdgeToEdge()
         setContent {
@@ -108,7 +123,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onTestAlarmClick = viewModel::onTestAlarmClick,
+                    onTestAlarmClick = {
+                        testAlarmStop.watchPower()
+                        viewModel.onTestAlarmClick()
+                    },
                     onUpdateClick = viewModel::onUpdateClick,
                     onPrivacyDiagnosticsClick = viewModel::onPrivacyDiagnosticsClick,
                     onPrivacySheetDismiss = viewModel::onPrivacySheetDismiss,
