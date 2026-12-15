@@ -8,6 +8,8 @@ import com.example.batteryalarm.domain.AlarmSettingsRepository
 import com.example.batteryalarm.domain.AlarmSoundPlayer
 import com.example.batteryalarm.domain.AlarmStartReason
 import com.example.batteryalarm.domain.AlarmState
+import com.example.batteryalarm.domain.AlarmStopReason
+import com.example.batteryalarm.domain.AlarmStopResult
 import com.example.batteryalarm.domain.AlarmVibrator
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
@@ -169,6 +171,32 @@ class BatteryLowAlarmHandlerOrderingTest {
         assertEquals(AlarmState.Idle, controller.state)
         assertEquals(emptyList<String>(), outputs)
         assertEquals(listOf("low"), completions)
+    }
+
+    @Test
+    fun matchingNotificationDismissalCancelsLowSuspendedOnSettings() {
+        val checkpoint = BatteryLowRecoveryCheckpoint.get(context)
+        checkpoint.prepareEnable()
+        try {
+            val episode = requireNotNull(checkpoint.beginLiveLow())
+            val settings = CompletableDeferred<Boolean>()
+            readEnabled = { settings.await() }
+            handler.handleBatteryLow(context, episode) { completions += "low" }
+            dispatcher.runAll()
+
+            val stop = controller.stopAlarm(AlarmStopReason.UserDismissed, episode)
+            assertEquals(AlarmStopResult.Superseded, stop)
+            handler.recordDismissal(context, stop, episode)
+            dispatcher.runAll()
+
+            settings.complete(true)
+            dispatcher.runAll()
+            assertEquals(emptyList<String>(), outputs)
+            assertEquals(AlarmState.Idle, controller.state)
+            assertEquals(listOf("low"), completions)
+        } finally {
+            checkpoint.disarm()
+        }
     }
 
     private fun receiveLow() = handler.handleBatteryLow(context) { completions += "low" }

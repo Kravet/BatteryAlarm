@@ -7,6 +7,7 @@ import com.example.batteryalarm.domain.AlarmController
 import com.example.batteryalarm.domain.AlarmStartReason
 import com.example.batteryalarm.domain.AlarmStartResult
 import com.example.batteryalarm.domain.AlarmStopReason
+import com.example.batteryalarm.domain.AlarmStopResult
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -24,7 +25,7 @@ class BatteryLowAlarmHandler @Inject constructor(
 ) {
     // Record broadcast order before dispatching to the shared IO scope.
     private val batteryEventsLock = Any()
-    private val pendingLows = mutableSetOf<Job>()
+    private val pendingLows = mutableMapOf<Job, String?>()
     private var latestPowerConnection: Job? = null
 
     fun handleBatteryLow(context: Context, episode: String? = null, onFinished: () -> Unit) {
@@ -40,6 +41,7 @@ class BatteryLowAlarmHandler @Inject constructor(
                     },
                 ) {
                     precedingPowerConnection?.join()
+                    if (episode != null && checkpoint?.wasDismissed(episode) == true) return@runAlarmEvent
                     val result = triggerAlarm(AlarmStartReason.SystemLowBattery, episode)
                     delivered = when (result) {
                         is AlarmStartResult.Started -> true
@@ -48,10 +50,15 @@ class BatteryLowAlarmHandler @Inject constructor(
                         else -> false
                     }
                     if (delivered && episode != null) {
-                        checkpoint?.markDelivered(episode)
+                        if (result is AlarmStartResult.Started) {
+                            checkpoint?.markStarted(episode)
+                        } else {
+                            // This event never started its own output; do not recover it.
+                            checkpoint?.markDelivered(episode)
+                        }
                     }
                 }
-            }.also { pendingLows.add(it) }
+            }.also { pendingLows[it] = episode }
         }
         // A superseded LOW can be canceled before its coroutine body ever runs.
         job.invokeOnCompletion {
@@ -62,11 +69,35 @@ class BatteryLowAlarmHandler @Inject constructor(
         job.start()
     }
 
+    /** Notification actions can arrive before the restored controller has started. */
+    internal fun recordDismissal(
+        context: Context,
+        result: AlarmStopResult,
+        notificationId: String? = null,
+    ): Job? {
+        val early = result == AlarmStopResult.Superseded && notificationId != null
+        val episode = (if (early) notificationId else result.dismissedLowEpisode()) ?: return null
+        return scope.launch {
+            val checkpoint = BatteryLowRecoveryCheckpoint.get(context)
+            if (!checkpoint.markDelivered(episode) || !early) return@launch
+            // A matching start might be waiting for settings, or might already have
+            // crossed into output startup. Never cancel or stop a different episode.
+            val matching = synchronized(batteryEventsLock) {
+                pendingLows.filterValues { it == episode }.keys.toList()
+            }
+            matching.forEach { it.cancel() }
+            matching.joinAll()
+            runAlarmEvent(onFailure = { Log.e(TAG, "Failed to stop restored alarm", it) }) {
+                alarmController.stopAlarm(AlarmStopReason.UserDismissed, episode)
+            }
+        }
+    }
+
     fun handlePowerConnected(onFinished: () -> Unit) {
         Log.d(TAG, "Handling power connected event")
         val (job, olderLows) = synchronized(batteryEventsLock) {
             val precedingPowerConnection = latestPowerConnection
-            val lows = pendingLows.toList()
+            val lows = pendingLows.keys.toList()
             val stop = scope.launch(start = CoroutineStart.LAZY) {
                 runAlarmEvent(
                     onFailure = { exception ->
@@ -147,4 +178,9 @@ internal suspend fun runAlarmEvent(
     } finally {
         onFinished()
     }
+}
+
+internal fun AlarmStopResult.dismissedLowEpisode(): String? {
+    if (this !is AlarmStopResult.Stopped || reason != AlarmStopReason.UserDismissed) return null
+    return previousState.alarmId.takeIf { previousState.startReason == AlarmStartReason.SystemLowBattery }
 }

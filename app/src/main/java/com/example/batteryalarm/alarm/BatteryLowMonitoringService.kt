@@ -192,7 +192,6 @@ class BatteryLowMonitoringService : Service() {
             return
         }
 
-        checkpoint.beginRegistration()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (batteryEventReceiver !== this) return
@@ -200,7 +199,11 @@ class BatteryLowMonitoringService : Service() {
                     Intent.ACTION_BATTERY_LOW -> {
                         val snapshot = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                         if ((snapshot?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0) return
-                        val episode = checkpoint.beginLiveLow() ?: return
+                        // LOW may arrive before the sticky BATTERY_CHANGED is updated.
+                        // A known healthy snapshot gates replay, never a fresh system LOW.
+                        val allowRecovery = Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+                            snapshot?.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, true) != false
+                        val episode = checkpoint.beginLiveLow(allowRecovery) ?: return
                         Log.d(TAG, "ACTION_BATTERY_LOW received")
                         analytics.recordSafely { logBatteryLowReceived(episode, monitoringId, "system_broadcast") }
                         val pendingResult = goAsync()
@@ -270,6 +273,7 @@ class BatteryLowMonitoringService : Service() {
         if (!snapshot.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false)) {
             checkpoint.onBatteryOkay()
         } else if (plugType != 0) {
+            checkpoint.onPowerConnected()
             Log.d(TAG, "Low-battery snapshot while plugged in")
         } else {
             val episode = checkpoint.beginSnapshotLow()
