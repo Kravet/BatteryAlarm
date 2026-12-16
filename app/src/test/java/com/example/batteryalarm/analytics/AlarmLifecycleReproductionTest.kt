@@ -11,9 +11,11 @@ import com.example.batteryalarm.domain.AlarmStopResult
 import com.example.batteryalarm.domain.AlarmVibrator
 import com.example.batteryalarm.ui.AlarmViewModel
 import com.example.batteryalarm.ui.feature.FeatureAlarmSettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,9 +66,76 @@ class AlarmLifecycleReproductionTest {
         )
     }
 
-    private class Rig {
+    @Test
+    fun disabledLowDoesNotTerminateTestAlarm() = runTest {
+        val rig = Rig(enabled = false)
+        val test = rig.startTest()
+
+        assertEquals(AlarmStartResult.Disabled, rig.startRawLow())
+        assertEquals(listOf(started(test, "test")), rig.events)
+        assertTrue(rig.outputs.all { it.active == test })
+        rig.dismiss(test)
+    }
+
+    @Test
+    fun failedLowStillTerminatesTestBeforeReportingOriginalStartFailure() = runTest {
+        val failure = IllegalStateException("synthetic LOW sound failure")
+        val rig = Rig(failLowSound = failure, allowOtherLowOutputs = false)
+        val test = rig.startTest()
+
+        assertSame(failure, rig.lowException())
+        assertEquals(AlarmState.Idle, rig.state)
+        assertTrue(rig.outputs.all { it.active == null })
+        assertEquals(
+            listOf(
+                started(test, "test"),
+                stopped(test, "replaced_by_real_alarm"),
+                Event("failed:system_low_battery", "synthetic-low", "start_exception"),
+            ),
+            rig.events,
+        )
+        assertEquals(listOf("alarm_start" to failure), rig.reporter.reported)
+    }
+
+    @Test
+    fun cleanupExceptionAndPartialLowStartupDoNotLoseCommittedTestTerminal() = runTest {
+        val rig = Rig(
+            failLowSound = IllegalStateException("synthetic LOW sound failure"),
+            failTestSoundCleanup = true,
+        )
+        val test = rig.startTest()
+        val low = (rig.startRawLow() as AlarmStartResult.Started).state.alarmId
+        assertEquals("synthetic-low", low)
+        assertEquals(AlarmState.Active(AlarmStartReason.SystemLowBattery, low), rig.state)
+        assertEquals(AlarmStopResult.Superseded, rig.dismissStale(test))
+        assertEquals(
+            listOf(started(test, "test"), stopped(test, "replaced_by_real_alarm"),
+                started(requireNotNull(low), "system_low_battery")),
+            rig.events,
+        )
+        assertTrue(rig.reporter.reported.isEmpty())
+    }
+
+    @Test
+    fun cancelledLowOutputReportsOnlyCommittedTestTerminalAndRethrowsCancellation() = runTest {
+        val cancellation = CancellationException("synthetic LOW cancellation")
+        val rig = Rig(failLowSound = cancellation, allowOtherLowOutputs = false)
+        val test = rig.startTest()
+
+        assertSame(cancellation, rig.lowException())
+        assertEquals(AlarmState.Idle, rig.state)
+        assertEquals(listOf(started(test, "test"), stopped(test, "replaced_by_real_alarm")), rig.events)
+        assertTrue(rig.reporter.reported.isEmpty())
+    }
+
+    private class Rig(
+        enabled: Boolean = true,
+        private val failLowSound: Exception? = null,
+        private val allowOtherLowOutputs: Boolean = true,
+        private val failTestSoundCleanup: Boolean = false,
+    ) {
         val events = mutableListOf<Event>()
-        private val reporter = FakeAppErrorReporter()
+        val reporter = FakeAppErrorReporter()
         private val sound = Output()
         private val vibration = Output()
         private val notification = Output()
@@ -74,21 +143,37 @@ class AlarmLifecycleReproductionTest {
 
         private val controller = AnalyticsAlarmController(
             delegate = DomainBindingsModule.provideRawAlarmController(
-                settingsRepository = FeatureAlarmSettingsRepository(enabled = true),
+                settingsRepository = FeatureAlarmSettingsRepository(enabled = enabled),
                 soundPlayer = object : AlarmSoundPlayer {
-                    override fun startLooping(reason: AlarmStartReason, alarmId: String?) = sound.start(alarmId)
-                    override fun stop() = sound.stop()
+                    override fun startLooping(reason: AlarmStartReason, alarmId: String?): Boolean {
+                        if (reason == AlarmStartReason.SystemLowBattery) {
+                            failLowSound?.let { throw it }
+                        }
+                        return sound.start(alarmId)
+                    }
+
+                    override fun stop() {
+                        val wasActive = sound.active != null
+                        sound.stop()
+                        if (wasActive && failTestSoundCleanup) error("synthetic Test cleanup failure")
+                    }
                 },
                 vibrator = object : AlarmVibrator {
-                    override fun startLooping(reason: AlarmStartReason, alarmId: String?) = vibration.start(alarmId)
+                    override fun startLooping(reason: AlarmStartReason, alarmId: String?) =
+                        supportsOtherOutput(reason) && vibration.start(alarmId)
                     override fun stop() = vibration.stop()
                 },
                 notifier = object : AlarmNotifier {
-                    override fun showAlarmStarted(reason: AlarmStartReason, alarmId: String?) = notification.start(alarmId)
+                    override fun showAlarmStarted(reason: AlarmStartReason, alarmId: String?) =
+                        supportsOtherOutput(reason) && notification.start(alarmId)
                     override fun clearAlarm() = notification.stop()
                 },
             ),
             analytics = object : AppAnalytics by FakeAppAnalytics() {
+                override fun logAlarmStartFailed(source: String, reason: String, alarmId: String?) {
+                    events += Event("failed:$source", alarmId, reason)
+                }
+
                 override fun logAlarmStarted(reason: String, hourOfDay: Int, alarmId: String?) {
                     events += Event("start", alarmId, reason)
                 }
@@ -99,6 +184,25 @@ class AlarmLifecycleReproductionTest {
             },
             errorReporter = reporter,
         )
+
+        val state get() = controller.state
+
+        private fun supportsOtherOutput(reason: AlarmStartReason) =
+            reason != AlarmStartReason.SystemLowBattery || allowOtherLowOutputs
+
+        suspend fun startRawLow() =
+            controller.startAlarm(AlarmStartReason.SystemLowBattery, "synthetic-low")
+
+        suspend fun lowException(): Exception {
+            try {
+                startRawLow()
+            } catch (exception: Exception) {
+                return exception
+            }
+            error("Expected LOW startup to throw")
+        }
+
+        fun dismissStale(id: String) = AlarmViewModel(controller).onDismissAlarmClick(id)
 
         suspend fun startTest(): String = verifyStarted(
             controller.startAlarm(AlarmStartReason.TestAlarmFlow), AlarmStartReason.TestAlarmFlow,
