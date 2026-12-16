@@ -1,5 +1,7 @@
 package com.example.batteryalarm.domain
 
+import kotlinx.coroutines.CancellationException
+
 internal class DefaultAlarmController(
     private val settingsRepository: AlarmSettingsRepository,
     private val soundPlayer: AlarmSoundPlayer,
@@ -15,32 +17,36 @@ internal class DefaultAlarmController(
     override val state: AlarmState
         get() = synchronized(lock) { currentState }
 
-    override suspend fun startAlarm(reason: AlarmStartReason): AlarmStartResult = start(reason, null)
+    override suspend fun startAlarm(reason: AlarmStartReason): AlarmStartResult = start(reason, null).result.getOrThrow()
 
     override suspend fun startAlarm(reason: AlarmStartReason, alarmId: String): AlarmStartResult =
+        start(reason, alarmId).result.getOrThrow()
+
+    override suspend fun startAlarmWithOutcome(reason: AlarmStartReason, alarmId: String): AlarmStartOutcome =
         start(reason, alarmId)
 
-    private suspend fun start(reason: AlarmStartReason, alarmId: String?): AlarmStartResult {
+    private suspend fun start(reason: AlarmStartReason, alarmId: String?): AlarmStartOutcome {
         // A stop that happens during the suspend check invalidates this older start request.
         val startingGeneration = synchronized(lock) { stopGeneration }
         // This is the only suspension point; never hold the monitor across it.
         if (reason != AlarmStartReason.TestAlarmFlow && !settingsRepository.isAlarmEnabled()) {
-            return AlarmStartResult.Disabled
+            return AlarmStartOutcome(Result.success(AlarmStartResult.Disabled))
         }
 
         return synchronized(lock) {
             if (startingGeneration != stopGeneration) {
-                return@synchronized AlarmStartResult.Superseded
+                return@synchronized AlarmStartOutcome(Result.success(AlarmStartResult.Superseded))
             }
             val activeState = currentState as? AlarmState.Active
             if (activeState != null) {
                 if (reason != AlarmStartReason.SystemLowBattery || activeState.startReason != AlarmStartReason.TestAlarmFlow) {
-                    return@synchronized AlarmStartResult.AlreadyActive(activeState)
+                    return@synchronized AlarmStartOutcome(Result.success(AlarmStartResult.AlreadyActive(activeState)))
                 }
                 // Output cleanup always clears the old state and attempts all channels.
                 runCatching { stopAlarm(AlarmStopReason.ReplacedByRealAlarm) }
             }
 
+            val replacedAlarm = activeState?.takeIf { currentState == AlarmState.Idle }
             val newState = AlarmState.Active(startReason = reason, alarmId = alarmId)
             var failure: Exception? = null
             fun startOutput(start: () -> Boolean, cleanUp: () -> Unit): Boolean {
@@ -59,10 +65,12 @@ internal class DefaultAlarmController(
             val vibrationStarted = startOutput({ vibrator.startLooping(reason, alarmId) }, vibrator::stop)
             val notificationStarted = startOutput({ notifier.showAlarmStarted(reason, alarmId) }, notifier::clearAlarm)
             if (!soundStarted && !vibrationStarted && !notificationStarted) {
-                throw failure ?: IllegalStateException("No alarm output available")
+                val exception = failure ?: IllegalStateException("No alarm output available")
+                if (exception is CancellationException && replacedAlarm == null) throw exception
+                return@synchronized AlarmStartOutcome(Result.failure(exception), replacedAlarm)
             }
             currentState = newState
-            AlarmStartResult.Started(newState)
+            AlarmStartOutcome(Result.success(AlarmStartResult.Started(newState)), replacedAlarm)
         }
     }
 
