@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -42,11 +41,9 @@ class AlarmFeature @Inject constructor(
 
     fun observe(scope: CoroutineScope) {
         scope.launch {
-            settingsRepository.alarmEnabled
-                .catch { if (it is CancellationException) throw it }
-                .collect { enabled ->
-                    _state.update { it.copy(isEnabled = enabled) }
-                }
+            alarmSettingsCoordinator.protectionEnabled.collect { enabled ->
+                _state.update { it.copy(protectionEnabled = enabled) }
+            }
         }
         scope.launch {
             alarmSettingsCoordinator.monitoringStatus.collect { status ->
@@ -57,10 +54,14 @@ class AlarmFeature @Inject constructor(
 
     fun isAlarmActive(): Boolean = alarmController.state is AlarmState.Active
 
-    fun toggle(scope: CoroutineScope) {
+    fun toggle(scope: CoroutineScope, expectedEnabled: Boolean? = state.value.protectionEnabled) {
+        if (expectedEnabled == null) return
         scope.launch {
+            // A stale click (including a delayed permission result) must not invert a
+            // preference that changed after the screen offered the action.
+            if (alarmSettingsCoordinator.protectionEnabled.value != expectedEnabled) return@launch
             try {
-                settingsRepository.toggleAlarmEnabled()
+                settingsRepository.setAlarmEnabled(!expectedEnabled)
                 analytics.recordSafely { logAlarmToggled(enabled = settingsRepository.isAlarmEnabled()) }
             } catch (exception: CancellationException) {
                 throw exception
@@ -112,7 +113,7 @@ class AlarmFeature @Inject constructor(
 }
 
 data class AlarmFeatureState(
-    val isEnabled: Boolean = false,
+    val protectionEnabled: Boolean? = null,
     val monitoringStatus: MonitoringStatus = MonitoringStatus.Checking,
     val isTestAlarmPending: Boolean = false,
     val testAlarmSecondsRemaining: Int? = null,

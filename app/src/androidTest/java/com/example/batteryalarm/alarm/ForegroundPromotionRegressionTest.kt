@@ -276,6 +276,7 @@ class ForegroundPromotionRegressionTest {
         init {
             service.coordinator = object : AlarmSettingsCoordinator {
                 private val status = MutableStateFlow(MonitoringStatus.Checking)
+                override val protectionEnabled = MutableStateFlow<Boolean?>(null)
                 override val monitoringStatus: StateFlow<MonitoringStatus> = status.asStateFlow()
                 override fun start() = error("Unexpected start")
                 override fun retryDeferredStart() = error("Unexpected immediate retry")

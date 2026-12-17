@@ -3,6 +3,8 @@ package com.example.batteryalarm.domain
 import kotlinx.coroutines.flow.StateFlow
 
 interface AlarmSettingsCoordinator {
+    /** Latest confirmed persisted preference, or null until the read succeeds. */
+    val protectionEnabled: StateFlow<Boolean?>
     val monitoringStatus: StateFlow<MonitoringStatus>
 
     fun start()

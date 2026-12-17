@@ -21,6 +21,8 @@
     <string name="main_title">Battery Alarm</string>
     <string name="main_subtitle">Alarm when Android reports low battery.</string>
     <string name="protection_on">Protection is on</string>
+    <string name="protection_status_unknown">Protection status unknown</string>
+    <string name="protection_setting_unavailable">The saved protection setting couldn’t be confirmed.</string>
     <string name="protection_off">Protection is off</string>
     <string name="alarm_is_active">Ready to alert you when battery is low</string>
     <string name="monitoring_status_checking">Checking battery monitoring status…</string>

@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestPermission(),
                 ) { granted ->
                     if (granted) {
-                        viewModel.onAlarmToggleClick()
+                        viewModel.onAlarmToggleClick(expectedEnabled = false)
                     } else {
                         viewModel.onNotificationPermissionDenied()
                         coroutineScope.launch {
@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     snackbarHostState = snackbarHostState,
                     onAlarmToggleClick = {
-                        if (!uiState.isPrivacySheetVisible) {
+                        if (uiState.isProtectionSettingKnown && !uiState.isPrivacySheetVisible) {
                             if (
                                 !uiState.isEnabled &&
                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
-                                viewModel.onAlarmToggleClick()
+                                viewModel.onAlarmToggleClick(expectedEnabled = uiState.isEnabled)
                             }
                         }
                     },

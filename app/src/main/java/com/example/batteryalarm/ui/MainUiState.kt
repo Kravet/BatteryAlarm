@@ -16,12 +16,13 @@ data class MainUiState(
     val crashlyticsEnabled: Boolean = false,
     val decisionRecorded: Boolean = false,
     val privacySheetMode: PrivacySheetMode? = null,
+    val isProtectionSettingKnown: Boolean = true,
 ) {
     val isPrivacySheetVisible: Boolean get() = privacySheetMode != null
 
     companion object {
         fun from(
-            alarmEnabled: Boolean,
+            alarmEnabled: Boolean?,
             monitoringStatus: MonitoringStatus = MonitoringStatus.Checking,
             isTestAlarmPending: Boolean,
             testAlarmSecondsRemaining: Int? = null,
@@ -31,12 +32,13 @@ data class MainUiState(
             decisionRecorded: Boolean = false,
             privacySheetMode: PrivacySheetMode? = null,
         ): MainUiState = MainUiState(
-            isEnabled = alarmEnabled,
+            isEnabled = alarmEnabled == true,
+            isProtectionSettingKnown = alarmEnabled != null,
             monitoringStatus = monitoringStatus,
-            toggleContentDescriptionRes = if (alarmEnabled) {
-                R.string.disable_battery_alarm
-            } else {
-                R.string.enable_battery_alarm
+            toggleContentDescriptionRes = when (alarmEnabled) {
+                true -> R.string.disable_battery_alarm
+                false -> R.string.enable_battery_alarm
+                null -> R.string.protection_status_unknown
             },
             isTestAlarmPending = isTestAlarmPending,
             testAlarmSecondsRemaining = testAlarmSecondsRemaining,
