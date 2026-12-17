@@ -1,6 +1,7 @@
 package com.example.batteryalarm.analytics
 
 import com.example.batteryalarm.domain.AlarmController
+import com.example.batteryalarm.domain.AlarmStartOutcome
 import com.example.batteryalarm.domain.AlarmStartReason
 import com.example.batteryalarm.domain.AlarmStartResult
 import com.example.batteryalarm.domain.AlarmState
@@ -21,19 +22,35 @@ class AnalyticsAlarmController(
     override suspend fun startAlarm(reason: AlarmStartReason): AlarmStartResult =
         startAlarm(reason, UUID.randomUUID().toString())
 
-    override suspend fun startAlarm(reason: AlarmStartReason, alarmId: String): AlarmStartResult {
-        val result = try {
-            delegate.startAlarm(reason, alarmId)
+    override suspend fun startAlarm(reason: AlarmStartReason, alarmId: String): AlarmStartResult =
+        startAlarmWithOutcome(reason, alarmId).result.getOrThrow()
+
+    override suspend fun startAlarmWithOutcome(reason: AlarmStartReason, alarmId: String): AlarmStartOutcome {
+        val outcome = try {
+            delegate.startAlarmWithOutcome(reason, alarmId)
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
-            analytics.recordSafely {
-                logAlarmStartFailed(reason.toAnalyticsValue(), REASON_START_EXCEPTION, alarmId)
-            }
-            errorReporter.recordSafely("alarm_start", exception)
+            recordStartFailure(reason, alarmId, exception)
             throw exception
         }
-        when (result) {
+        outcome.replacedAlarm?.let { previous ->
+            analytics.recordSafely {
+                logAlarmStopped(
+                    AlarmStopReason.ReplacedByRealAlarm.toAnalyticsValue(),
+                    durationSec = null,
+                    previous.alarmId,
+                )
+            }
+        }
+        val failure = outcome.result.exceptionOrNull()
+        if (failure != null) {
+            if (failure is CancellationException) throw failure
+            if (failure !is Exception) throw failure
+            recordStartFailure(reason, alarmId, failure)
+            return outcome
+        }
+        when (outcome.result.getOrThrow()) {
             is AlarmStartResult.Started -> {
                 val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 analytics.recordSafely { logAlarmStarted(reason.toAnalyticsValue(), hourOfDay, alarmId) }
@@ -48,7 +65,14 @@ class AnalyticsAlarmController(
                 analytics.recordSafely { logAlarmStartBlocked(reason.toAnalyticsValue(), RESULT_SUPERSEDED, alarmId) }
             }
         }
-        return result
+        return outcome
+    }
+
+    private fun recordStartFailure(reason: AlarmStartReason, alarmId: String, exception: Exception) {
+        analytics.recordSafely {
+            logAlarmStartFailed(reason.toAnalyticsValue(), REASON_START_EXCEPTION, alarmId)
+        }
+        errorReporter.recordSafely("alarm_start", exception)
     }
 
     override fun stopAlarm(reason: AlarmStopReason): AlarmStopResult = stop(reason, null)
