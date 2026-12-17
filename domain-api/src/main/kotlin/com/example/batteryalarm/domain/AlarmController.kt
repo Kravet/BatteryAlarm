@@ -8,6 +8,9 @@ interface AlarmController {
     suspend fun startAlarm(reason: AlarmStartReason, alarmId: String): AlarmStartResult =
         startAlarm(reason)
 
+    suspend fun startAlarmWithOutcome(reason: AlarmStartReason, alarmId: String): AlarmStartOutcome =
+        AlarmStartOutcome(Result.success(startAlarm(reason, alarmId)))
+
     fun stopAlarm(reason: AlarmStopReason): AlarmStopResult
 
     fun stopAlarm(reason: AlarmStopReason, expectedAlarmId: String): AlarmStopResult =
@@ -17,3 +20,9 @@ interface AlarmController {
             AlarmStopResult.Superseded
         }
 }
+
+/** A committed replacement is independent of whether the requested start succeeds. */
+data class AlarmStartOutcome(
+    val result: Result<AlarmStartResult>,
+    val replacedAlarm: AlarmState.Active? = null,
+)
