@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
@@ -22,6 +24,11 @@ class BatteryLowAlarmHandler @Inject constructor(
     private val alarmController: AlarmController,
     @param:ApplicationScope private val scope: CoroutineScope,
 ) {
+    // A replacement Activity may already be resumed when the application-scoped
+    // countdown completes. This is a start signal, not the current alarm state.
+    private val _lastStartedTestId = MutableStateFlow<String?>(null)
+    internal val lastStartedTestId = _lastStartedTestId.asStateFlow()
+
     // Record broadcast order before dispatching to the shared IO scope.
     private val batteryEventsLock = Any()
     private val pendingLows = mutableSetOf<Job>()
@@ -104,7 +111,8 @@ class BatteryLowAlarmHandler @Inject constructor(
                     onTick(secondsRemaining)
                     delay(TEST_ALARM_TICK_MS)
                 }
-                triggerAlarm(AlarmStartReason.TestAlarmFlow)
+                val result = triggerAlarm(AlarmStartReason.TestAlarmFlow)
+                if (result is AlarmStartResult.Started) _lastStartedTestId.value = result.state.alarmId
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {

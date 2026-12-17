@@ -27,10 +27,7 @@ class AndroidAlarmNotifier(
 
     override fun showAlarmStarted(reason: AlarmStartReason, alarmId: String?): Boolean {
         createChannelIfNeeded()
-        if (!notificationManager.areNotificationsEnabled() ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                notificationManager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE)
-        ) {
+        if (!notificationManager.canPostAlarm()) {
             analytics.recordSafely { logAlarmOutputResult(reason.analyticsValue(), OUTPUT_NOTIFICATION, STATUS_BLOCKED, alarmId) }
             return false
         }
@@ -140,7 +137,11 @@ class AndroidAlarmNotifier(
 internal val Intent.alarmId: String?
     get() = data?.takeIf { it.scheme == "battery-alarm" }?.schemeSpecificPart
 
-private fun Intent.setAlarmIdentity(alarmId: String?): Intent =
+internal fun NotificationManager.canPostAlarm(): Boolean =
+    areNotificationsEnabled() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+        getNotificationChannel(AndroidAlarmNotifier.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE)
+
+internal fun Intent.setAlarmIdentity(alarmId: String?): Intent =
     if (alarmId == null) this else setData(Uri.fromParts("battery-alarm", alarmId, null))
 
 private fun AlarmStartReason.analyticsValue(): String = when (this) {
