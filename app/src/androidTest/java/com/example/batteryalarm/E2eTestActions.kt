@@ -1,10 +1,12 @@
 package com.example.batteryalarm
 
 import android.app.Instrumentation
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.StaleObjectException
@@ -41,6 +43,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 
 private const val HOLD_TO_STOP_DURATION_MS = 2_250L
 
@@ -101,10 +104,7 @@ class E2eTestActions(
             ?: error("Could not find launch intent for $PACKAGE_NAME")
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
-        assertTrue(
-            "App did not open",
-            device.wait(Until.hasObject(By.pkg(PACKAGE_NAME).depth(0)), TIMEOUT_MS),
-        )
+        assertAppWindowOpened()
         waitForMainScreenOrPrivacyOnboarding()
         if (handlePrivacyOnboarding) {
             dismissPrivacyOnboardingIfVisible()
@@ -117,11 +117,33 @@ class E2eTestActions(
             ?: error("Could not find launch intent for $PACKAGE_NAME")
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
-        assertTrue(
-            "App did not open",
-            device.wait(Until.hasObject(By.pkg(PACKAGE_NAME).depth(0)), TIMEOUT_MS),
-        )
+        assertAppWindowOpened()
         waitForAlarmScreen()
+    }
+
+    private fun assertAppWindowOpened() {
+        if (device.wait(Until.hasObject(By.pkg(PACKAGE_NAME).depth(0)), TIMEOUT_MS)) return
+
+        // Fixed categories only: never print package names, UI text, screenshots or shell dumps.
+        val foreground = runCatching {
+            when (device.currentPackageName) {
+                PACKAGE_NAME -> "app"
+                "com.google.android.apps.nexuslauncher", "com.android.launcher3" -> "launcher"
+                "com.android.systemui", "android" -> "system"
+                null -> "none"
+                else -> "other"
+            }
+        }.getOrDefault("unavailable")
+        val keyguardLocked = runCatching {
+            context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked
+        }.getOrNull()
+        val interactive = runCatching {
+            context.getSystemService(PowerManager::class.java)?.isInteractive
+        }.getOrNull()
+        fail(
+            "App did not open (foreground=$foreground, keyguardLocked=$keyguardLocked, " +
+                "interactive=$interactive)",
+        )
     }
 
     fun enableBatteryAlarm() {
@@ -386,15 +408,19 @@ class E2eTestActions(
         device.pressBack()
     }
 
-    fun dismissAlarmUiIfVisible() {
+    fun dismissAlarmUiIfVisible(openShade: () -> Unit = { device.openNotification() }) {
         if (holdTextIfVisible(STOP_LABEL, 1_000L, HOLD_TO_STOP_DURATION_MS)) {
             device.wait(Until.gone(By.text(ALARM_SCREEN_TITLE)), TIMEOUT_MS)
             return
         }
 
-        device.openNotification()
-        clickTextIfVisible(DISMISS_LABEL, 1_000L)
-        device.pressBack()
+        openShade()
+        try {
+            clickTextIfVisible(DISMISS_LABEL, 1_000L)
+        } finally {
+            // Back would navigate away from the app if the shade never opened or already closed.
+            runShell("cmd statusbar collapse")
+        }
         device.wait(Until.gone(By.text(ALARM_SCREEN_TITLE)), TIMEOUT_MS)
     }
 
