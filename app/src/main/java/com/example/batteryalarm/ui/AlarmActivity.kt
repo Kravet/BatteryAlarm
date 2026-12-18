@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import com.example.batteryalarm.alarm.BatteryLowAlarmHandler
 import com.example.batteryalarm.alarm.alarmId
 import com.example.batteryalarm.analytics.AppAnalytics
 import com.example.batteryalarm.analytics.recordSafely
@@ -51,6 +52,9 @@ class AlarmActivity : ComponentActivity() {
 
     @Inject
     lateinit var alarmSettingsCoordinator: AlarmSettingsCoordinator
+
+    @Inject
+    lateinit var alarmHandler: BatteryLowAlarmHandler
 
     override fun onResume() {
         super.onResume()
@@ -149,7 +153,9 @@ class AlarmActivity : ComponentActivity() {
 
     private fun dismissAlarmAndFinish(alarmId: String?) {
         analytics.recordSafely { logAlarmDismissRequested(SOURCE_SCREEN_HOLD, alarmId) }
-        if (viewModel.onDismissAlarmClick(alarmId) == AlarmStopResult.Superseded) {
+        val result = viewModel.onDismissAlarmClick(alarmId)
+        alarmHandler.recordDismissal(applicationContext, result)
+        if (result == AlarmStopResult.Superseded) {
             displayedAlarmId = viewModel.activeAlarmId()
             return
         }

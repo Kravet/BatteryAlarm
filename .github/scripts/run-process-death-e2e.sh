@@ -136,8 +136,8 @@ if [[ "${1:-}" == "--self-test" ]]; then
 fi
 mode="${1:-after-restart}"
 case "$mode" in
-  --check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged|reboot) ;;
-  *) echo "Usage: $0 [--self-test|--check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged|reboot]" >&2; exit 2 ;;
+  --check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged|interrupted|reboot) ;;
+  *) echo "Usage: $0 [--self-test|--check-emulator|after-restart|during-gap|plugged-during-gap|acknowledged|interrupted|reboot]" >&2; exit 2 ;;
 esac
 if [[ -z "${ANDROID_SERIAL:-}" ]]; then
   validate_selected_emulator "" "" "" || exit 2
@@ -252,6 +252,33 @@ while (( SECONDS < stable_deadline )); do
 done
 echo "Normal app/service PID=$initial_pid is backgrounded and stable on $ANDROID_SERIAL."
 
+has_alarm_playback() {
+  local pid="$1"
+  "${ADB[@]}" shell dumpsys audio |
+    grep -E "AudioPlaybackConfiguration .*u/pid:[0-9]+/${pid} state:started .*usage=USAGE_ALARM" >/dev/null
+}
+
+if [[ "$mode" == interrupted ]]; then
+  # A still-active notification may outlive its process. Require Android's
+  # actual alarm player in each PID, not just a notification or a start log.
+  boot_before="$("${ADB[@]}" shell settings get global boot_count | tr -d '\r')"
+  "${ADB[@]}" shell dumpsys battery set -f level 5
+  playing=false
+  deadline=$((SECONDS + 15))
+  while (( SECONDS < deadline )); do
+    logs="$("${ADB[@]}" logcat -d -v brief -s "${HANDLER_TAG}:D" "${MONITOR_TAG}:D")"
+    if grep -Eq "${MONITOR_TAG}\\([[:space:]]*${initial_pid}\\): ACTION_BATTERY_LOW received" <<<"$logs" &&
+        grep -Eq "${HANDLER_TAG}\\([[:space:]]*${initial_pid}\\): startAlarm reason=SystemLowBattery result=Started" <<<"$logs" &&
+        has_alarm_playback "$initial_pid"; then
+      playing=true
+      break
+    fi
+    sleep 0.25
+  done
+  [[ "$playing" == true ]] || { echo "Invalid setup: real LOW and active alarm audio not proven in original PID." >&2; exit 1; }
+  echo "Android confirmed USAGE_ALARM playback in normal PID $initial_pid before kill. No dismissal."
+fi
+
 if [[ "$mode" == reboot ]]; then
   boot_before="$("${ADB[@]}" shell settings get global boot_count | tr -d '\r')"
   "${ADB[@]}" reboot
@@ -338,7 +365,25 @@ await_log_for_pid() {
   printf '%s\n' "$logs" >&2
   return 1
 }
-if [[ "$mode" == acknowledged || "$mode" == plugged-during-gap ]]; then
+if [[ "$mode" == interrupted ]]; then
+  boot_after="$("${ADB[@]}" shell settings get global boot_count | tr -d '\r')"
+  [[ "$boot_before" =~ ^[0-9]+$ && "$boot_after" == "$boot_before" ]] || {
+    echo "Invalid setup: boot changed." >&2; exit 1;
+  }
+  await_log_for_pid "$MONITOR_TAG" "(Delivering a low-battery episode from the current snapshot|Low-battery snapshot without new episode evidence)"
+  deadline=$((SECONDS + 10))
+  while (( SECONDS < deadline )); do
+    if has_alarm_playback "$new_pid"; then break; fi
+    sleep 0.25
+  done
+  if ! has_alarm_playback "$new_pid"; then
+    echo "FAIL: no resumed USAGE_ALARM playback in replacement PID $new_pid, same boot $boot_after, still LOW and unplugged." >&2
+    "${ADB[@]}" logcat -d -v brief -s "${MONITOR_TAG}:D" "${HANDLER_TAG}:D" |
+      grep -E "\\([[:space:]]*${new_pid}\\): (Low-battery snapshot|Delivering a low-battery|startAlarm reason=SystemLowBattery)" >&2 || true
+    exit 1
+  fi
+  echo "Alarm audio resumed in replacement PID $new_pid, same boot, still low and unplugged."
+elif [[ "$mode" == acknowledged || "$mode" == plugged-during-gap ]]; then
   if [[ "$mode" == acknowledged ]]; then
     await_log_for_pid "$MONITOR_TAG" "Low-battery snapshot without new episode evidence"
   else

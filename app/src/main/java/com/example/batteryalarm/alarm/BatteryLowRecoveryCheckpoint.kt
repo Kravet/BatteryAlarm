@@ -15,12 +15,8 @@ internal class BatteryLowRecoveryCheckpoint(
 ) {
     private var requested = false
     private var inFlight: String? = null
+    private var dismissedEpisode: String? = null
     private var invalidationFailed = false
-
-    @Synchronized
-    fun beginRegistration() {
-        inFlight = null
-    }
 
     @Synchronized
     fun setMonitoringRequested(enabled: Boolean) {
@@ -37,7 +33,12 @@ internal class BatteryLowRecoveryCheckpoint(
     fun onPowerConnected() {
         inFlight = null
         disk(Unit) {
-            if (readState().isPending()) writeState(ELIGIBLE)
+            val state = readState()
+            when {
+                state.isActive() -> writeState(DELIVERED)
+                state.isPending() -> writeState(ELIGIBLE)
+                else -> Unit
+            }
         }
     }
 
@@ -54,30 +55,57 @@ internal class BatteryLowRecoveryCheckpoint(
     }
 
     @Synchronized
-    fun beginLiveLow(): String? = beginLow(live = true)
+    fun beginLiveLow(allowRecovery: Boolean = true): String? =
+        beginLow(live = true, allowRecovery = allowRecovery)
 
     @Synchronized
     fun beginSnapshotLow(): String? = beginLow(live = false)
 
     @Synchronized
-    fun markDelivered(episode: String) {
+    fun markStarted(episode: String) {
         if (inFlight != episode) return
-        disk(false) { writeState(DELIVERED); true }
-        // Keep suppressing delayed broadcasts for this episode in the running process.
+        disk(Unit) {
+            // Do not reopen an episode dismissed during start, or a consumed recovery.
+            if (readState() == episode) writeState(if (boot() < 0) DELIVERED else ACTIVE + episode)
+        }
     }
+
+    @Synchronized
+    fun markDelivered(episode: String): Boolean {
+        // A notification can outlive the app. Before this process claims recovery,
+        // accept only the exact persisted ID; a stale action cannot stop a newer LOW.
+        if (inFlight != episode) {
+            if (inFlight != null || !disk(false) { readState() == ACTIVE + episode }) return false
+            inFlight = episode
+        }
+        dismissedEpisode = episode
+        disk(Unit) { writeState(DELIVERED) }
+        return true
+    }
+
+    @Synchronized
+    fun wasDismissed(episode: String): Boolean = dismissedEpisode == episode
 
     @Synchronized
     fun releaseUndelivered(episode: String) {
         if (inFlight == episode) inFlight = null
     }
 
-    private fun beginLow(live: Boolean): String? {
+    private fun beginLow(live: Boolean, allowRecovery: Boolean = true): String? {
         if (inFlight != null || (!live && (!requested || invalidationFailed || boot() < 0))) return null
         val newEpisode = UUID.randomUUID().toString()
         val episode = disk(if (live) newEpisode else null) {
             val state = readState()
             when {
                 state == DELIVERED || (state == SUPPRESSED && !live) -> null
+                state.isActive() && !allowRecovery -> null
+                state.isActive() -> disk<String?>(null) {
+                    // Only a new process can reach this: a live claim stays inFlight even
+                    // if the service registers again. Consume BEFORE attempting recovery
+                    // so repeated process deaths cannot create an alarm restart loop.
+                    writeState(DELIVERED)
+                    state.removePrefix(ACTIVE)
+                }
                 state.isPending() -> state
                 else -> newEpisode.also { writeState(it) }
             }
@@ -114,6 +142,8 @@ internal class BatteryLowRecoveryCheckpoint(
 
     private fun String.isPending(): Boolean = length == UUID_LENGTH
 
+    private fun String.isActive(): Boolean = startsWith(ACTIVE) && removePrefix(ACTIVE).isPending()
+
     private inline fun <T> disk(fallback: T, operation: () -> T): T = try {
         operation()
     } catch (e: IOException) {
@@ -125,6 +155,7 @@ internal class BatteryLowRecoveryCheckpoint(
         private const val ELIGIBLE = "eligible"
         private const val SUPPRESSED = "suppressed"
         private const val DELIVERED = "delivered"
+        private const val ACTIVE = "active:"
         private const val UUID_LENGTH = 36
 
         private var instance: BatteryLowRecoveryCheckpoint? = null

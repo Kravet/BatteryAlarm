@@ -21,11 +21,19 @@ class AlarmDismissReceiver : BroadcastReceiver() {
     @Inject
     lateinit var analytics: AppAnalytics
 
+    @Inject
+    lateinit var alarmHandler: BatteryLowAlarmHandler
+
     override fun onReceive(context: Context, intent: Intent) {
         Log.d(TAG, "User dismissed alarm")
         val alarmId = intent.alarmId ?: return
         analytics.recordSafely { logAlarmDismissRequested(SOURCE_NOTIFICATION_ACTION, alarmId) }
-        if (alarmController.stopAlarm(AlarmStopReason.UserDismissed, alarmId) is AlarmStopResult.Stopped) {
+        val result = alarmController.stopAlarm(AlarmStopReason.UserDismissed, alarmId)
+        alarmHandler.recordDismissal(context, result, notificationId = alarmId)?.let { write ->
+            val pending = goAsync()
+            write.invokeOnCompletion { pending.finish() }
+        }
+        if (result is AlarmStopResult.Stopped) {
             context.startActivity(AlarmActivity.createFinishIntent(context))
         }
     }
